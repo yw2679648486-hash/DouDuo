@@ -3,7 +3,7 @@
 真机日志：首字节 20ms 就到，后面十几 KB/s，一段要传一分钟，画面卡住。
 这里起本地服务器（127.0.0.1 = 慢节点，localhost = 快节点），真跑下载循环：
 换线路后字节不重不漏、别的清晰度不混进来、没得换时慢也要下完、自己网慢时不来回折腾。"""
-import http.server, os, pathlib, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
+import http.server, os, pathlib, socketserver, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 s = (R / "DYStreamCache.swift").read_text(encoding="utf-8")
@@ -118,8 +118,8 @@ fails = []
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     f = pathlib.Path(d) / "main.swift"; f.write_text(src, encoding="utf-8")
     exe = pathlib.Path(d) / ("t.exe" if os.name == "nt" else "t")
-    r = subprocess.run(["swiftc", "-swift-version", "5", str(f), "-o", str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode: print(re.sub(r"(?m)^.*warning:.*\n?", "", r.stdout + r.stderr)[-6000:]); sys.exit("编译失败")
+    r = subprocess.run(["swiftc", "-suppress-warnings", "-swift-version", "5", str(f), "-o", str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode: print("\n".join(x for x in (r.stdout + r.stderr).splitlines() if "error:" in x) or (r.stdout + r.stderr)[-3000:]); sys.exit("编译失败")
     def case(n):
         w = pathlib.Path(d) / n; w.mkdir()
         try:
