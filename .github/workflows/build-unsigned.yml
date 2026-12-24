@@ -6,13 +6,10 @@ name: Build unsigned IPA
 
 on:
   workflow_dispatch:
-  push:
-    branches: [overseas-fix]
-    paths-ignore: ['docs/**', '**.md']
 
 concurrency:
-  group: build-unsigned-${{ github.ref }}
-  cancel-in-progress: true
+  # xcode-27 机器少，允许同时排几个，谁先开工留谁
+  group: build-unsigned-${{ github.run_id }}
 
 jobs:
   build:
@@ -40,14 +37,6 @@ jobs:
             echo "::error::这台 runner 的 iOS SDK 是 $SDK，工程用了 iOS 27 的 API，编不了。runs-on 必须是 xcode-27。"
             exit 1
           fi
-
-      - name: 播放下载测试
-        run: |
-          set -euo pipefail
-          python3 scripts/test_slow_line.py & a=$!
-          python3 scripts/test_stream_revive.py & b=$!
-          python3 scripts/test_stream_plan.py & c=$!
-          wait $a; wait $b; wait $c
 
       - name: 安装 XcodeGen
         run: |

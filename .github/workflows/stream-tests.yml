@@ -1,0 +1,21 @@
+name: Stream tests
+
+on:
+  push:
+    branches: [overseas-fix]
+    paths-ignore: ['docs/**', '**.md']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_slow_line, test_stream_revive, test_stream_plan]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/${{ matrix.script }}.py
