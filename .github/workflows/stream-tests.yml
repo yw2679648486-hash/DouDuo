@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-15-intel]
-        script: [test_slow_line]
+        os: [macos-26-intel]
+        script: [test_slow_line, test_stream_revive, test_stream_plan]
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/${{ matrix.script }}.py
