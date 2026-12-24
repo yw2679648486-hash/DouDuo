@@ -2,13 +2,35 @@ import SwiftUI
 import CoreImage
 import UIKit
 
-/// 视频 / 直播没铺满时的黑边：关 = 纯黑；开 = 封面模糊铺底。
+/// 视频 / 直播没铺满时，画面以外的地方用什么铺底。
+enum DYLetterboxStyle: String, CaseIterable, Identifiable {
+    case blur, dim, gray, black
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .blur: "封面模糊"
+        case .dim: "封面模糊（暗）"
+        case .gray: "深灰"
+        case .black: "纯黑"
+        }
+    }
+    /// 要用到封面图（预热时顺手算好）
+    var usesCover: Bool { self == .blur || self == .dim }
+}
+
 /// 每条只处理一次封面小图（预热时就算好），之后一帧都不取，屏幕上是一张静止的图。
 /// 跟随画面实时变色的环境光逐帧取图 + 多层合成，播放时发热、掉电快，已去掉。
 enum DYLetterboxFill {
-    static let key = "douyin_letterbox_blur_v1"
-    static let defaultOn = true
-    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultOn }
+    static let key = "douyin_letterbox_style_v1"
+    /// 以前的开关（开 = 封面模糊，关 = 纯黑），只在升级时读一次
+    static let legacyKey = "douyin_letterbox_blur_v1"
+    static let defaultStyle = DYLetterboxStyle.dim
+    static var style: DYLetterboxStyle {
+        UserDefaults.standard.string(forKey: key).flatMap(DYLetterboxStyle.init(rawValue:)) ?? defaultStyle
+    }
+    /// 「暗」这一档再压到模糊图亮度的四成：白色封面也只有约 15% 亮度
+    static let dimStrength: Double = 0.4
+    static let gray = Color(white: 0.11)
 }
 
 /// 封面一次性处理出来的模糊小图
@@ -49,13 +71,30 @@ final class DYCoverArt {
     }
 }
 
+/// 按设置铺底：封面模糊 / 压暗的封面模糊 / 深灰 / 纯黑
+struct DYLetterboxBackdrop: View {
+    let style: DYLetterboxStyle
+    let url: URL?
+
+    var body: some View {
+        switch style {
+        case .blur: DYCoverBackdrop(url: url)
+        case .dim: DYCoverBackdrop(url: url, strength: DYLetterboxFill.dimStrength)
+        case .gray: DYLetterboxFill.gray
+        case .black: Color.black
+        }
+    }
+}
+
 /// 黑边静态填充：封面模糊铺底，只处理一次，之后不取帧、不换图
 struct DYCoverBackdrop: View {
     let url: URL?
+    let strength: Double
     @State private var art: DYCoverArt?
 
-    init(url: URL?) {
+    init(url: URL?, strength: Double = 1) {
         self.url = url
+        self.strength = strength
         _art = State(initialValue: DYCoverArt.cached(url))
     }
 
@@ -66,6 +105,7 @@ struct DYCoverBackdrop: View {
                 if let cg = art?.blurred {
                     Image(decorative: cg, scale: 1).resizable().interpolation(.medium).scaledToFill()
                         .frame(width: g.size.width, height: g.size.height).clipped()
+                        .opacity(strength)
                 }
             }
         }

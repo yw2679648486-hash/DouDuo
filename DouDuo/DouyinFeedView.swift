@@ -767,6 +767,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     """
 
     func fetchFeed() async throws -> (items: [DYAweme], hasMore: Bool) {
+        if let page = await fetchMobileFeed() { return page }
         refreshIndex += 1
         #if DEBUG
         // 复现「开 App 时拉推荐失败」：前 N 次直接当网络失败（DOUDUO_FAIL_FEED=N）
@@ -783,6 +784,19 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
         if p.items.isEmpty, let m = p.msg, !m.isEmpty { throw DYError.blocked(m) }
         return (p.items, p.hasMore)
+    }
+
+    /// 设置里选了手机端推荐时先走这里。没选、被拦或拿到空的都返回 nil，由网页版推荐顶上。
+    private func fetchMobileFeed() async -> (items: [DYAweme], hasMore: Bool)? {
+        let source = DYRecommendSource.current
+        guard source != .web, let text = await DYMobileFeed.fetch(source) else { return nil }
+        guard let out = await DYNativeJS.shared.run(prelude: Self.requestJS, body: Self.mobileFeedJS, args: ["text": text], name: "mobile/feed"),
+              let page = try? JSONDecoder().decode(DYFeedPage.self, from: Data(out.utf8)), !page.items.isEmpty else {
+            DYMobileFeed.finish(source, ok: false, note: "map-empty")
+            return nil
+        }
+        DYMobileFeed.finish(source, ok: true, note: page.diag ?? "-")
+        return (page.items, true)
     }
 
     /// 真点赞 / 取消喜欢（网页签名 SDK 或原生票据签名，禁止静默吞掉 200 空回执）
@@ -1456,7 +1470,53 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
 
     /// 推荐流：网页版首页「推荐」竖屏流（tab/feed）。
     /// 不用 module/feed（module_id=3003101）：那是网页「精选」，横屏长视频多、偏大众，跟 App 推荐差很远。
-    private static let tabFeedJS = #"""
+    private static let tabFeedJS = tabFeedRequestJS + feedMapJS
+
+    /// 手机端推荐：响应已经由 DYMobileFeed 拿到（text），这里只做裁剪，字段和网页版同名。
+    /// 手机端给的直连 CDN 能直接播，比跳转地址少绕一到两次；直连放前面，跳转地址留给 playAlt 兜底（直连几小时后过期）。
+    private static let mobileFeedJS = #"""
+    const r = { s: 200, t: text, u: '' };
+    const d = parse(text);
+    if (!d) return JSON.stringify({ status: 0, items: [], hasMore: false, msg: null, diag: 'mobile bad-json' });
+    const redirects = {};
+    // 手机端的直播卡片没有 hls_pull_url_map，HLS 地址只在 SDK 数据里，补成网页版的样子
+    const liveNames = { md: 'SD2', ld: 'SD1', sd: 'SD2', hd: 'HD1', uhd: 'FULL_HD1', origin: 'FULL_HD1' };
+    for (const a of (d.aweme_list || [])) {
+      if (a && a.cell_room) {
+        const room = typeof a.cell_room.rawdata === 'string' ? parse(a.cell_room.rawdata) : a.cell_room.rawdata;
+        const su = room && room.stream_url;
+        if (su && !su.hls_pull_url_map) {
+          const pull = (su.live_core_sdk_data && su.live_core_sdk_data.pull_data) || {};
+          const sdk = typeof pull.stream_data === 'string' ? parse(pull.stream_data) : pull.stream_data;
+          const map = {};
+          for (const name of Object.keys(liveNames)) {
+            const main = sdk && sdk.data && sdk.data[name] && sdk.data[name].main;
+            if (main && main.hls && !main.enableEncryption) map[liveNames[name]] = main.hls;
+          }
+          su.hls_pull_url_map = map;
+          a.cell_room.rawdata = room;
+        }
+      }
+      const v = a && a.video;
+      if (!v) continue;
+      const rates = (v.bit_rate || []).filter(g => g && g.play_addr);
+      // 有些视频的 1080p 只以 adapt_lowest_ 档名给出，不是弱网档：比别的档都清楚时改掉档名，免得被当弱网档跳过
+      const top = Math.max(0, ...rates.filter(g => withAudio(g) && !weakGear(g)).map(resOf));
+      for (const g of rates) if (weakGear(g) && resOf(g) > top) g.gear_name = g.gear_name.replace(/adapt_lowest_|lower_?/ig, '');
+      const br = bestRate(v);
+      if (br) redirects[String(a.aweme_id)] = pickRedirect(br.play_addr.url_list);
+      for (const g of rates) {
+        const direct = (g.play_addr.url_list || []).filter(u => !u.includes('/aweme/v1/play/'));
+        if (direct.length) g.play_addr.url_list = direct;
+      }
+      // 默认地址只有跳转的，会被当成首选；换成同一档的直连
+      if (br && redirects[String(a.aweme_id)] && pickPlay(br.play_addr.url_list) && !pickRedirect(br.play_addr.url_list) && !(a.images || []).length)
+        v.play_addr = Object.assign({}, v.play_addr, { url_list: br.play_addr.url_list });
+    }
+    const finish = x => (redirects[x.id] ? Object.assign(x, { playAlt: redirects[x.id] }) : x);
+    """# + feedMapJS
+
+    private static let tabFeedRequestJS = #"""
     const P = Object.assign({}, base, { count: '10', refresh_index: refresh, video_type_select: '1',
       aweme_pc_rec_raw_data: JSON.stringify({ is_client: false, ff_danmaku_status: 0, danmaku_switch_status: 0 }),
       globalwid: '', pull_type: pull, min_window: '0', free_right: '0', ug_source: '', creative_id: '' });
@@ -1464,6 +1524,12 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     const d = parse(r.t);
     if (!d) return JSON.stringify({ status: r.s, items: [], hasMore: false, msg: (r.t || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9 ]/g, '').slice(-20),
       diag: 'tab s=' + r.s + ' signed=' + /a_bogus=/.test(r.u || '') + ' len=' + (r.t || '').length });
+    const finish = x => x;
+    """#
+
+    /// 推荐响应 → 精简列表。网页版和手机端共用；前面的脚本要先给出 r、d 和 finish。
+    private static let feedMapJS = #"""
+
     const raw = d.aweme_list || [];
     // 推荐里的直播卡片（cell_room.rawdata 是直播间 JSON）：能拿到拉流地址的才留，按原位置插在视频之间
     const mapLiveCard = a => {
@@ -1488,7 +1554,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
           owner: o.nickname || '', avatar: first(o.avatar_thumb), cover, viewers, hls, flv, portrait, def: su.default_resolution || null, ownerSec: o.sec_uid || null, ownerUID: o.id_str || (o.id ? String(o.id) : null), ownerFollow: (o.follow_info && o.follow_info.follow_status) || 0 } };
     };
     // 广告不再丢：带 isAd 标记交给原生侧，设置里关了「推荐里显示广告」再过滤（以前 a.is_ads / raw_ad_data 直接丢）
-    const items = raw.map(a => !a ? null : (a.cell_room ? mapLiveCard(a) : (a.video ? Object.assign(mapA(a), (a.is_ads || a.raw_ad_data) ? { isAd: true } : {}) : null))).filter(Boolean);
+    const items = raw.map(a => !a ? null : (a.cell_room ? mapLiveCard(a) : (a.video ? Object.assign(mapA(a), (a.is_ads || a.raw_ad_data) ? { isAd: true } : {}) : null))).filter(Boolean).map(finish);
     const tall = raw.filter(a => a && a.video && a.video.height > a.video.width * 1.05).length;
     const fol = raw.filter(a => a && a.author && a.author.follow_status).length;
     // 推荐流成分统计（只读、不改过滤）：被丢的按原因分；保留的里标出带商品 / 直播中 / 软广的。
@@ -1733,7 +1799,7 @@ final class DYPreloader {
         }
         if let c = a.cover.flatMap(URL.init(string:)) {
             // 封面类黑边填充：预热时顺手把封面色 / 模糊图算好缓存，页面出现时同步取到
-            let art = DYLetterboxFill.on
+            let art = DYLetterboxFill.style.usesCover
             Task { if art { _ = await DYCoverArt.load(c) } else { _ = await ImageCache.shared.load(c) } }
         }
     }
@@ -3412,14 +3478,12 @@ enum DDChromeMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 新装和升级上来的都把黑边填充切成「封面模糊」一次，之后在设置里改回别的就不再动。
+/// 黑边填充从开关改成四选一：以前关掉的（纯黑）保留，其余用「封面模糊（暗）」。只在还没有新设置时写一次。
 enum DDNewDefaults {
-    static let appliedKey = "douduo_defaults_2_4_0_applied"
-
     static func apply(_ d: UserDefaults = .standard) {
-        guard !d.bool(forKey: appliedKey) else { return }
-        d.set(true, forKey: appliedKey)
-        d.set(true, forKey: DYLetterboxFill.key)
+        guard d.object(forKey: DYLetterboxFill.key) == nil else { return }
+        let wasOff = d.object(forKey: DYLetterboxFill.legacyKey) as? Bool == false
+        d.set((wasOff ? DYLetterboxStyle.black : DYLetterboxFill.defaultStyle).rawValue, forKey: DYLetterboxFill.key)
     }
 }
 
@@ -7073,6 +7137,13 @@ extension DYFeedModel {
             replacement.pool.removeAll { previous.contains($0.id) }
         }
         return replacement
+    }
+
+    /// 丢掉当前条之后排好的和候选池里的；没有当前条时只清候选池
+    func dropUpcoming(after index: Int?) {
+        pool = []
+        if let index, index + 1 < items.count { items.removeSubrange((index + 1)...) }
+        hasMore = true
     }
 
     func replaceRecommendations(with replacement: DYFeedModel) {

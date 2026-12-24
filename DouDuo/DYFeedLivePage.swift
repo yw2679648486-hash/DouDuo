@@ -51,7 +51,7 @@ struct DYFeedLivePage: View {
     @State private var stallTask: Task<Void, Never>?
     @State private var stallRetries = 0
     /// 黑边填充跟视频共用设置
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
+    @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dyRootRailTab) private var rootRailTab
@@ -79,8 +79,8 @@ struct DYFeedLivePage: View {
         ZStack {
             Color.black
             // 黑边填充：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时用直播封面模糊铺底，只处理一次、不截画面
-            if letterboxBlur {
-                DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
+            if letterboxStyle != .black {
+                DYLetterboxBackdrop(style: letterboxStyle, url: live.cover.flatMap(URL.init(string:)))
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
             }

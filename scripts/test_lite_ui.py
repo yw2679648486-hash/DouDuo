@@ -103,6 +103,30 @@ class LiteUI(unittest.TestCase):
         self.assertIn("bridge.restartFeedPaging()", body)
         self.assertEqual(ACCOUNTS.count("DYVideoCache.shared.retirePending()"), 2)
 
+    def test_launch_autonext(self):
+        seen = (ROOT / "DouDuo/DYSeenHistory.swift").read_text()
+        body = seen[seen.index("enum DYLaunchAutoNext"):][:420]
+        self.assertIn("if d.bool(forKey: key) { d.set(true, forKey: autoNextKey) }", body)
+        self.assertIn('static let autoNextKey = "douyin_autoplay_v1"', body)
+        self.assertIn("DYLaunchAutoNext.apply()", (ROOT / "DouDuo/DouDuoApp.swift").read_text())
+        self.assertIn('Toggle("打开时自动连播", isOn: $launchAutoNext)', SETTINGS)
+
+    def test_mobile_feed_is_optional(self):
+        src = (ROOT / "DouDuo/DYMobileFeed.swift").read_text()
+        feed = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+        self.assertIn("?? .web", src, "默认网页版")
+        fetch = feed[feed.index("func fetchFeed()"):][:300]
+        self.assertLess(fetch.index("fetchMobileFeed()"), fetch.index("refreshIndex += 1"), "手机端拿不到就接着走网页版")
+        # 登录信息：只在选了带账号时读、只带白名单里的几项、不跟跳转、不进日志
+        self.assertIn("if source == .mobileAccount { cookie = accountCookie(", src)
+        self.assertIn("completionHandler(nil)", src)
+        self.assertIn("if next == .mobileAccount { confirmsAccount = true }", src)
+        for line in src.splitlines():
+            if "log(" in line:
+                self.assertNotIn("cookie", line)
+        life = (ROOT / "DouDuo/DYFeedLifecycle.swift").read_text()
+        self.assertIn(".onChange(of: feedSource) { _, _ in host.feedSourceChanged() }", life)
+
 
 if __name__ == "__main__":
     unittest.main()

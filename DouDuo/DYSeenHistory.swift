@@ -103,6 +103,15 @@ final class DYSeenHistory: @unchecked Sendable {
     }
 }
 
+/// 每次打开 App 先把「自动连播」开着；中途关掉只管这一次，下次打开又会开启
+enum DYLaunchAutoNext {
+    static let key = "douyin_launch_autonext_v1"
+    static let autoNextKey = "douyin_autoplay_v1"
+    static func apply(_ d: UserDefaults = .standard) {
+        if d.bool(forKey: key) { d.set(true, forKey: autoNextKey) }
+    }
+}
+
 /// 粉丝许愿：「打开抖音时默认静音播放」——开着时每次启动把全局静音打开，并且不打断别的 App 正在放的音乐。
 enum DYLaunchMute {
     static let key = "douyin_launch_muted_v1"

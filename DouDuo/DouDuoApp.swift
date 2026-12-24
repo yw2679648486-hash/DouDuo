@@ -187,6 +187,7 @@ struct DouDuoApp: App {
         // 推荐接口新推来的，划到过就跳过
         DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
         DYLaunchMute.apply()
+        DYLaunchAutoNext.apply()
         // 后台网页不许登出 + 登录被清掉时提示
         Task { @MainActor in
             DYLogoutBlock.prepare()

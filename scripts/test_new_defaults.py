@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""启动时固定用经典界面；封面模糊只切一次；低系统回退界面里直板机横屏收起概念导航胶囊。"""
+"""启动时固定用经典界面；视频背景只迁移一次；低系统回退界面里直板机横屏收起概念导航胶囊。"""
 import pathlib, sys
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 feed = (R / "DouyinFeedView.swift").read_text()
@@ -11,9 +11,9 @@ def check(ok, msg):
 
 nd = feed[feed.index("enum DDNewDefaults {"):]
 nd = nd[:nd.index("\n}\n") + 3]
-check("guard !d.bool(forKey: appliedKey) else { return }" in nd and "d.set(true, forKey: appliedKey)" in nd, "只切一次，之后用户改回去不再动")
+check("guard d.object(forKey: DYLetterboxFill.key) == nil else { return }" in nd, "只写一次，之后用户改了不再动")
 check("DDChromeMode" not in nd, "默认值里不再改界面模式")
-check("d.set(true, forKey: DYLetterboxFill.key)" in nd, "黑边默认封面模糊")
+check("wasOff ? DYLetterboxStyle.black : DYLetterboxFill.defaultStyle" in nd, "以前关掉的保留纯黑，其余用默认背景")
 mode = feed[feed.index("enum DDChromeMode:"):feed.index("enum DDNewDefaults {")]
 check("if #available(iOS 27.1, *) { return .duoClassic }" in mode, "能用经典就用经典")
 check("defaults.set(current.rawValue, forKey: key)" in mode, "每次启动都写回经典，存着的旧模式失效")

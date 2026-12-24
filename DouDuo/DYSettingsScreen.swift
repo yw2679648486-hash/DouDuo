@@ -17,10 +17,11 @@ struct DYSettingsScreen: View {
     @AppStorage(DYDuoStatusPrefs.outerShowKey) private var outerStatusShown = false
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
     @AppStorage(DDFrameRateCap.key) private var cap60 = false
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
+    @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYDanmakuEntry.key) private var danmakuEntryOn = DYDanmakuEntry.defaultOn
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
+    @AppStorage(DYLaunchAutoNext.key) private var launchAutoNext = false
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLive = true
     @AppStorage(DYFeedExtras.adKey) private var feedAds = true
@@ -100,10 +101,13 @@ struct DYSettingsScreen: View {
                 }
 
                 Section {
-                    DDSettingRow(icon: "sun.max.fill", tint: DDSettingTint.orange, title: "黑边填充",
-                                 subtitle: "没铺满时用封面模糊铺底；关掉为纯黑") {
-                        Toggle("黑边填充", isOn: $letterboxBlur).labelsHidden().tint(Color(uiColor: .systemGreen))
-                            .accessibilityIdentifier("settings.letterbox")
+                    DDSettingRow(icon: "sun.max.fill", tint: DDSettingTint.orange, title: "视频背景",
+                                 subtitle: "视频没铺满时，上下左右用什么铺底") {
+                        Picker("视频背景", selection: $letterboxStyle) {
+                            ForEach(DYLetterboxStyle.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.letterbox")
                     }
                     DDSettingRow(icon: "leaf.fill", tint: DDSettingTint.orange, title: "省电帧率",
                                  subtitle: "划视频的收尾动画最多 60 帧，省电少发热；手指拖动时不受影响") {
@@ -114,6 +118,12 @@ struct DYSettingsScreen: View {
                         Toggle("打开时默认静音", isOn: $launchMuted).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.launch.muted")
                     }
+                    DDSettingRow(icon: "forward.end.fill", tint: DDSettingTint.orange, title: "打开时自动连播",
+                                 subtitle: "每次打开 App 都先开启连播，播完自动下一条") {
+                        Toggle("打开时自动连播", isOn: $launchAutoNext).labelsHidden().tint(Color(uiColor: .systemGreen))
+                            .accessibilityIdentifier("settings.launch.autonext")
+                    }
+                    .onChange(of: launchAutoNext) { _, _ in DYLaunchAutoNext.apply() }
                     DDSettingRow(icon: "pause.fill", tint: DDSettingTint.orange, title: "记住暂停状态",
                                  subtitle: remembersPause ? "暂停过的视频，划走再回来仍是暂停" : "划走再回来会自动继续播放") {
                         Toggle("记住暂停状态", isOn: $remembersPause).labelsHidden().tint(Color(uiColor: .systemGreen))
@@ -184,6 +194,7 @@ struct DYSettingsScreen: View {
                 }
 
                 Section {
+                    DYRecommendSourceRow()
                     NavigationLink {
                         DYHashtagFilterScreen(currentTags: [], embedded: true)
                     } label: {

@@ -585,7 +585,7 @@ struct PlayerPage: View {
     @State private var playbackID = UUID()
     /// 页面是否还挂着：延后执行的建播放器要先看它（页面被回收后不能再领预热池的播放器）
     @State private var pageLife = PageLife()
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
+    @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @State private var videoScale: CGFloat = 1
     @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
@@ -655,10 +655,10 @@ struct PlayerPage: View {
         ZStack {
             // 视频画面区出画前与留边一律纯黑，不随亮色外观变白
             Color.black
-            // 黑边填充：封面模糊铺底，只处理一次封面、不取帧（VLC 兜底时也能用）
+            // 黑边填充：封面模糊 / 深灰，只处理一次封面、不取帧（VLC 兜底时也能用）
             // 不等当前条：相邻条挂上就画好（预热池已提前算好），划过来即有填充
-            if letterboxBlur {
-                DYCoverBackdrop(url: posterURL)
+            if letterboxStyle != .black {
+                DYLetterboxBackdrop(style: letterboxStyle, url: posterURL)
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
