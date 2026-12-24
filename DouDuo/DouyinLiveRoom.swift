@@ -3282,7 +3282,8 @@ struct DYLiveLikeHeart: Identifiable, Equatable {
 private struct DYLiveLikeHeartView: View {
     let heart: DYLiveLikeHeart
     let tint: Color
-    @State private var shown = false, rising = false
+    @State private var shown = false
+    @State private var rising = false
     var body: some View {
         Image(systemName: "heart.fill")
             .font(.system(size: 64))
