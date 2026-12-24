@@ -63,7 +63,8 @@ loader = ("final class DYStreamLoader: @unchecked Sendable {\n"
 main = r'''
 let port = CommandLine.arguments[1], name = CommandLine.arguments[3]
 func u(_ host: String, _ kind: String) -> URL { URL(string: "http://\(host):\(port)/\(name)/\(kind)")! }
-let want = Data((0..<(1 << 20)).map { UInt8(($0 * 7 + $0 / 256) % 256) })
+func sample(_ i: Int) -> UInt8 { let v: Int = i * 7 + i / 256; return UInt8(v % 256) }
+let want = Data((0..<1_048_576).map(sample))
 func fetch(_ e: DYStreamEntry, _ r: Range<Int64>) async throws -> Double {
     let t0 = Date(); var fed = Data()
     try await DYStreamLoader.one.download(e, r, sink: { fed.append($0) })
