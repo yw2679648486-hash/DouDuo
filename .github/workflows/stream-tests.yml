@@ -2,7 +2,7 @@ name: Stream tests
 
 on:
   push:
-    branches: [overseas-fix]
+    branches: [overseas-fix, ci-tests]
     paths-ignore: ['docs/**', '**.md']
 
 permissions:
@@ -10,11 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-26-intel, macos-15-intel]
         script: [test_slow_line, test_stream_revive, test_stream_plan]
     steps:
       - uses: actions/checkout@v4
