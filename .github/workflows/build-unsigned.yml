@@ -6,6 +6,9 @@ name: Build unsigned IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches: [overseas-fix]
+    paths-ignore: ['docs/**', '**.md']
 
 concurrency:
   group: build-unsigned-${{ github.ref }}
