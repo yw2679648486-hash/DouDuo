@@ -783,8 +783,7 @@ struct DYMessagesScreen: View {
         }
         let next = frame.flatMap { $0.height > 1 ? $0 : nil }
         guard next != keyboardFrame else { return }
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        withAnimation(.easeOut(duration: min(max(duration, 0.12), 0.35))) { keyboardFrame = next }
+        withAnimation(DYMotion.keyboard) { keyboardFrame = next }
         DYLiveModel.log("DDCHATKB keyboard=\(next.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "none") pane=\(Int(chatPaneFrame.minY))-\(Int(chatPaneFrame.maxY)) lift=\(Int(chatKeyboardOverlap))")
     }
     @State private var chatAuthor: DYAweme.Author?
@@ -1209,7 +1208,7 @@ struct DYMessagesScreen: View {
                 let detailWidth = split ? geo.size.width - listWidth : geo.size.width
                 let rtl = layoutDirection == .rightToLeft
                 let direction: CGFloat = rtl ? -1 : 1
-                let routeAnimation: Animation? = split ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26)
+                let routeAnimation: Animation? = split ? nil : reduceMotion ? DYMotion.quick : DYMotion.panel
                 ZStack(alignment: .topLeading) {
                     root
                         .frame(width: listWidth, height: geo.size.height)
@@ -1403,7 +1402,7 @@ struct DYMessagesScreen: View {
                 .themeShadow(.mediaLabel)
                 if keyboardFrame == nil, let conceptNav {
                     conceptNav(showingMine, liveEntryBadge) { mine in
-                        withAnimation(.easeOut(duration: 0.18)) { showingMine = mine }
+                        withAnimation(DYMotion.fade) { showingMine = mine }
                     }
                 }
             }
@@ -1496,12 +1495,12 @@ struct DYMessagesScreen: View {
                     railButton(icon: "bubble.left.and.bubble.right", title: "信息", selected: !showingMine, badge: 0,
                                dot: showingMine && unreadTotal > 0,
                                id: "douyin.messages.tab.messages") {
-                        if showingMine { withAnimation(.easeOut(duration: 0.18)) { showingMine = false } }
+                        if showingMine { withAnimation(DYMotion.fade) { showingMine = false } }
                     }
                     railButton(icon: "person.crop.circle", title: "我的", selected: showingMine, badge: 0,
                                id: "douyin.messages.mine") {
                         if mineContent != nil {
-                            if !showingMine { withAnimation(.easeOut(duration: 0.18)) { showingMine = true } }
+                            if !showingMine { withAnimation(DYMotion.fade) { showingMine = true } }
                         } else { onMine?() }
                     }
                 }
@@ -2193,7 +2192,7 @@ struct DYMessagesScreen: View {
                     .offset(x: !sidebarVisible && !reduceMotion && navigation.isChat && navigation.category == route
                         ? (layoutDirection == .rightToLeft ? 1 : -1) * messageSize.width * 0.18 : 0)
                     .opacity(visible ? 1 : 0)
-                    .animation(sidebarVisible ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26), value: navigation.isChat)
+                    .animation(sidebarVisible ? nil : reduceMotion ? DYMotion.quick : DYMotion.panel, value: navigation.isChat)
                     .allowsHitTesting(active)
                     .accessibilityElement(children: .contain)
                     .accessibilityHidden(!active)
@@ -2203,7 +2202,7 @@ struct DYMessagesScreen: View {
                 .offset(x: !sidebarVisible && !reduceMotion && navigation.category != nil && !navigation.isChat
                     ? (layoutDirection == .rightToLeft ? -1 : 1) * messageSize.width : 0)
                 .opacity(navigation.isChat ? 1 : 0.001)
-                .animation(sidebarVisible ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26), value: navigation.isChat)
+                .animation(sidebarVisible ? nil : reduceMotion ? DYMotion.quick : DYMotion.panel, value: navigation.isChat)
                 .allowsHitTesting(navigation.isChat)
                 .accessibilityHidden(!navigation.isChat)
         }
@@ -2867,8 +2866,7 @@ struct DYNoticeListScreen: View {
         }
         let next = overlap > 0.5 ? overlap : 0
         guard abs(next - replyKeyboardInset) > 0.5 else { return }
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        withAnimation(.easeOut(duration: min(max(duration, 0.12), 0.35))) { replyKeyboardInset = next }
+        withAnimation(DYMotion.keyboard) { replyKeyboardInset = next }
     }
 
     private var replyBar: some View {
@@ -3213,7 +3211,7 @@ struct DYNoticeListScreen: View {
             if truncated.contains(n.id) {
                 let open = expanded.contains(n.id)
                 Button {
-                    withAnimation(.snappy) { if open { expanded.remove(n.id) } else { expanded.insert(n.id) } }
+                    withAnimation(DYMotion.panel) { if open { expanded.remove(n.id) } else { expanded.insert(n.id) } }
                 } label: {
                     Label(open ? "收起" : "展开", systemImage: open ? "chevron.up" : "chevron.down")
                         .labelStyle(.titleAndIcon)
@@ -4113,12 +4111,12 @@ struct DYForwardScreen: View {
             }
             .onPreferenceChange(DYForwardBubbleHeightKey.self) { bubbleHeight = $0 }
         }
-        .onAppear { withAnimation(.spring(response: 0.34, dampingFraction: 0.55)) { bubbleShown = true } }
+        .onAppear { withAnimation(DYMotion.pop) { bubbleShown = true } }
         .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: bubbleShown) { _, open in open }
     }
     private func close() {
         guard let onBubbleClose else { dismiss(); return }
-        withAnimation(.easeIn(duration: 0.16)) { bubbleShown = false }
+        withAnimation(DYMotion.leave) { bubbleShown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { onBubbleClose() }
     }
     var body: some View {

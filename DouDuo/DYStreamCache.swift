@@ -178,6 +178,9 @@ final class DYStreamEntry: @unchecked Sendable {
     var source: URL?
     /// 跳转后的最终 CDN 地址（省掉每次 0.15s 的重定向）；403 / 失败时清空重新走跳转
     var resolved: URL?
+    /// 指定了线路时：问没问过节点、用哪个地址问到的
+    var lineAsked = false
+    var lineOrigin: URL?
     var total: Int64?
     var contentType = "video/mp4"
     var ranges: [Range<Int64>] = []
@@ -199,6 +202,16 @@ final class DYStreamEntry: @unchecked Sendable {
 
     init(key: String, item: DYAweme, sources: [URL]) {
         id = item.id; self.key = key; self.item = item; self.sources = sources
+    }
+
+    /// 指定了线路、还没问过节点时，拿哪个地址去问（调用方持锁）
+    func takeLineQuestion(_ line: DYVideoLine) -> URL? {
+        guard line.picks, !lineAsked, resolved == nil else { return nil }
+        lineAsked = true
+        // 选了固定清晰度时只认第一个地址：后面的可能是别的清晰度
+        guard let ask = key.contains("~") ? sources.first : sources.first(where: DYVideoLine.isRedirect),
+              DYVideoLine.isRedirect(ask) else { return nil }
+        return ask
     }
 
     var dataURL: URL { DYStreamStore.dir.appendingPathComponent("\(key).part") }
@@ -331,6 +344,27 @@ final class DYStreamStore: @unchecked Sendable {
     }
 
     func item(_ id: String) -> DYAweme? { lock.lock(); defer { lock.unlock() }; return items[id] }
+
+    /// 换了线路：已登记的视频从下一段起按新线路下，已经下好的部分照用（同一个文件）
+    func lineChanged() {
+        lock.lock(); let all = Array(entries.values); lock.unlock()
+        for e in all {
+            e.lock.lock(); e.source = nil; e.resolved = nil; e.lineAsked = false; e.lineOrigin = nil; e.lock.unlock()
+        }
+        DYLineHealth.shared.reset()
+    }
+
+    /// 测速用：最近播放的视频的播放地址，以及它现在用的节点
+    func lineProbe() -> (source: URL, host: String?)? {
+        lock.lock()
+        let recent = entries.values.sorted { ($0.id == currentID ? 1 : 0, $0.lastUsed) > ($1.id == currentID ? 1 : 0, $1.lastUsed) }
+        lock.unlock()
+        for e in recent {
+            e.lock.lock(); let ask = e.sources.first(where: DYVideoLine.isRedirect), host = e.resolved?.host; e.lock.unlock()
+            if let ask { return (ask, host) }
+        }
+        return nil
+    }
 
     func entry(_ key: String) -> DYStreamEntry? {
         lock.lock(); defer { lock.unlock() }
@@ -639,6 +673,8 @@ final class DYLineHealth: @unchecked Sendable {
         slow[host] = now.addingTimeInterval(DYStreamPlan.slowHostPenalty)
         return true
     }
+
+    func reset() { lock.lock(); slow.removeAll(); lastSlow = .distantPast; pausedUntil = .distantPast; lock.unlock() }
 
     /// 没有别的线路可用，只能用它：别每一段都再绕一圈
     func forgive(_ host: String?) {
@@ -1151,11 +1187,18 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         }
         defer { if gated { Task { await DYStreamGate.shared.releasePreload() } } }
         var lastError: Error = URLError(.badServerResponse)
+        let line = DYVideoLine.current
+        e.lock.lock(); let ask = e.takeLineQuestion(line); e.lock.unlock()
+        if let ask {
+            let node = await line.resolve(ask, headers: DYMedia.headers)
+            try Task.checkCancellation()
+            DYLiveModel.log("DDLINE \(e.id.suffix(6)) want=\(line.rawValue) node=\(node?.host ?? "none")")
+            e.lock.lock(); if let node, e.resolved == nil { e.resolved = node; e.lineOrigin = ask }; e.lock.unlock()
+        }
         e.lock.lock()
-        // 锁定了来源就只用它（+ 它的跳转结果）；还没锁定按候选顺序试
-        var candidates = e.source.map { [e.resolved, $0].compactMap { $0 } } ?? e.sources
-        if let s = e.source, !candidates.contains(s) { candidates.append(s) }
-        if e.source != nil { candidates += e.sources.filter { !candidates.contains($0) } }
+        // 锁定了来源先用它（和它的跳转结果）；还没锁定按候选顺序试
+        var candidates = [e.resolved, e.source].compactMap { $0 }
+        candidates += line.candidates(e.sources).filter { !candidates.contains($0) }
         var knownTotal = e.total
         e.lock.unlock()
         // 已写进文件（也喂给播放器）到哪：中途换地址从这里接着下，不重复喂
@@ -1233,7 +1276,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 if lastResort { DYLineHealth.shared.forgive(host) }
                 e.lock.lock()
                 if e.total == nil { e.total = total }
-                if e.source == nil { e.source = target }
+                if e.source == nil { e.source = target == e.resolved ? e.lineOrigin ?? target : target }
                 // 避开慢节点选中的直连地址也记下，后面几段直接用它，不再每段都绕一次跳转
                 if let final = http.url, final != target || (slowSkipped && !lastResort) { e.resolved = final }
                 knownTotal = e.total

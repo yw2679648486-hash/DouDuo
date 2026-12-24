@@ -155,7 +155,7 @@ struct DYLiveLandscapeButton: View {
 
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { orientation.switchFrom(isLandscape) }
+            withAnimation(DYMotion.fade) { orientation.switchFrom(isLandscape) }
         } label: {
             Image(systemName: isLandscape ? "rectangle.portrait.arrowtriangle.2.inward"
                                           : "rectangle.landscape.rotate")

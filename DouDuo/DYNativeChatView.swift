@@ -263,7 +263,7 @@ struct DYNativeChatView: View {
             .onChange(of: model.messages.last?.rowKey) { old, _ in
                 // 第一次出内容直接跳到底；之后来新消息才动画滚
                 if old == nil { proxy.scrollTo("bottom", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+                else { withAnimation(DYMotion.fade) { proxy.scrollTo("bottom", anchor: .bottom) } }
                 Task { try? await Task.sleep(for: .milliseconds(80)); proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .task(id: model.conversationID) {
@@ -537,7 +537,7 @@ struct DYSendStateBadge: View {
             slow = false
             guard status == DYIMMessage.sending else { return }
             try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { withAnimation(.easeIn(duration: 0.15)) { slow = true } }
+            if !Task.isCancelled { withAnimation(DYMotion.quick) { slow = true } }
         }
     }
 }

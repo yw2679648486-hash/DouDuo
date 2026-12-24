@@ -2522,7 +2522,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             flatArrangement(geo)
                 .onAppear { topNudge = nudge; topBarWidth = barW }
                 .onChange(of: nudge) { _, n in topNudge = n }
-                .onChange(of: barW) { _, v in withAnimation(.snappy) { topBarWidth = v } }
+                .onChange(of: barW) { _, v in withAnimation(DYMotion.panel) { topBarWidth = v } }
                 .onAppear { feed.screenWide = wide }
                 .onChange(of: wide) { _, w in
                     // 转屏过程中尺寸会抖几下，稳定 0.4 秒再重排
@@ -2615,7 +2615,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             authorTarget = nil
         case .toggleImmersive:
             guard tab != .live else { return }
-            withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on.toggle() }
+            withAnimation(DYMotion.fade) { DYImmersiveState.shared.on.toggle() }
         case .toggleComments:
             guard tab != .live else { return }
             if !showComments, tab == .follow { followCommentItem = DYTwoFingerCurrentVideo.video }
@@ -2918,7 +2918,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                         : DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
-            .animation(.easeOut(duration: 0.2), value: layout)
+            .animation(DYMotion.fade, value: layout)
         }
         // 挪动量要在忽略安全区之前加：加在外面会叠上系统那一列的宽度，挪过头
         .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "rail"))
@@ -2964,7 +2964,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                 onChannel: { tapChannel($0, switchTab: selectTab) },
                                 onMessages: { messagesStartOnMine = false; showMessages = true },
                                 onMine: { openMineFromMenu() },
-                                onImmersive: { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } },
+                                onImmersive: { withAnimation(DYMotion.fade) { DYImmersiveState.shared.on = false } },
                                 moreItems: conceptRailMoreItems, progressRing: tab != .live,
                                 onLeft: capsuleOnLeft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
@@ -3017,7 +3017,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             },
             DYConceptMoreItem(id: "douyin.concept.search", title: "搜索", icon: "magnifyingglass") { openSearch() },
             DYConceptMoreItem(id: "douyin.concept.immersive", title: "沉浸", icon: "arrow.up.left.and.arrow.down.right") {
-                withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = true }
+                withAnimation(DYMotion.fade) { DYImmersiveState.shared.on = true }
             },
             DYConceptMoreItem(id: DYVideoFit.moreIdentifier, title: "铺满", icon: "rectangle.expand.vertical",
                               isOn: conceptFill, closes: false) { conceptFill.toggle() },
@@ -3085,7 +3085,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 queueLiveModule(.discover)
             },
             DYRailSlot.fit(fill: live.fillScreen, tint: fg, id: "douyin.live.rail.fill") {
-                withAnimation(.easeInOut(duration: 0.2)) { live.fillScreen.toggle() }
+                withAnimation(DYMotion.fade) { live.fillScreen.toggle() }
             },
         ]
     }
@@ -3097,7 +3097,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 DYConceptMoreItem(id: "douyin.live.more.search", title: "搜索", icon: "magnifyingglass") { openSearch() },
                 DYConceptMoreItem(id: "douyin.live.more.fill", title: "铺满", icon: "rectangle.expand.vertical",
                                   isOn: live.fillScreen, closes: false) {
-                    withAnimation(.easeInOut(duration: 0.2)) { live.fillScreen.toggle() }
+                    withAnimation(DYMotion.fade) { live.fillScreen.toggle() }
                 },
                 DYConceptMoreItem(id: "douyin.live.more.muted", title: "静音",
                                   icon: live.muted ? "speaker.slash.fill" : "speaker.wave.2",
@@ -3173,7 +3173,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                     guard chromeMode.hidesInfo else { return }
                     // 抬手时若是单击，菜单会随后打开，标题由菜单状态接管，这里不先关
                     // 松手后作者区多留几秒，好让用户接着点作者 / 关注
-                    if pressing { withAnimation(.easeOut(duration: 0.1)) { peek.show() } }
+                    if pressing { withAnimation(DYMotion.quick) { peek.show() } }
                     else if !minimalMenuOpen { peek.hide() }
                 },
                 onTap: {
@@ -3799,7 +3799,8 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
     @State private var authorTarget: DYAweme.Author?
     @State private var authorWorkOpen = false
     /// 跟手切换的进度，相对当前内容宽度。负值推向下一频道。
-    @State private var channelFraction: CGFloat = 0
+    @State private var channelSlide = DYChannelSlide()
+    @State private var channelSettleToken = 0
     @State private var channelNeighbor: DYTab?
     @State private var channelAuthorEdge = false
     @State private var channelWidth: CGFloat = 0
@@ -4127,7 +4128,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                            if let author = authorTarget {
                                DYAuthorScreen(bridge: bridge, author: author,
                                               onWeb: { web = DYWebTarget(url: $0) },
-                                              onClose: { withAnimation(.snappy) { authorTarget = nil } },
+                                              onClose: { withAnimation(DYMotion.panel) { authorTarget = nil } },
                                               onWorkPresentationChange: { authorWorkOpen = $0 })
                                    .id(author.id)
                            }
@@ -4163,14 +4164,14 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             showComments = false
             authorTarget = a
         case .closeAuthor:
-            withAnimation(.snappy) { authorTarget = nil }
+            withAnimation(DYMotion.panel) { authorTarget = nil }
         case .toggleImmersive:
             guard tab != .live else { return }
-            withAnimation(.easeOut(duration: 0.2)) { cleanScreen.toggle() }
+            withAnimation(DYMotion.fade) { cleanScreen.toggle() }
         case .toggleComments:
             guard tab != .live, commentAweme != nil else { return }
             authorTarget = nil
-            withAnimation(.snappy) { showComments.toggle() }
+            withAnimation(DYMotion.panel) { showComments.toggle() }
         case .switchTab(let t):
             selectTab(t)
         case .none: break
@@ -4187,7 +4188,8 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             return
         }
         channelNeighbor = target
-        commitChannelDrag(to: target, duration: 0.28)
+        // 先让新频道在屏幕外摆好，下一拍再一起滑；同一拍里做，新页会直接出现在终点
+        DispatchQueue.main.async { commitChannelDrag(to: target) }
     }
 
     private var shownChannels: [DYTab] {
@@ -4195,12 +4197,12 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         return [tab]
     }
 
-    private func channelOffset(_ channel: DYTab, width: CGFloat) -> CGFloat {
+    /// 排在当前频道的哪一边（-1 / 0 / 1）
+    private func channelStep(_ channel: DYTab) -> Int {
         let tabs = DYClassicChannelDrag.order
         guard let settled = tabs.firstIndex(of: tab), let index = tabs.firstIndex(of: channel) else { return 0 }
         // 画面上只有当前频道和目标频道两页：隔着一个频道跳（直播 ⇄ 推荐）时也按相邻摆，不然滑过去是空白
-        let step = max(-1, min(1, index - settled))
-        return channelFraction * width + CGFloat(step) * width
+        return max(-1, min(1, index - settled))
     }
 
     private func applyChannelDrag(translation: CGFloat, width: CGFloat) {
@@ -4208,14 +4210,16 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         let width = width > 1 ? width : channelWidth
         guard width > 1 else { return }
         let drag = DYClassicChannelDrag.update(tab: tab, translation: translation, width: width)
-        channelFraction = drag.fraction
-        channelNeighbor = drag.neighbor
-        channelAuthorEdge = drag.authorEdge
+        channelSlide.move(to: drag.fraction)
+        if channelNeighbor != drag.neighbor { channelNeighbor = drag.neighbor }
+        if channelAuthorEdge != drag.authorEdge { channelAuthorEdge = drag.authorEdge }
     }
 
     private func endChannelDrag(translation: CGFloat, predicted: CGFloat, width: CGFloat, cancelled: Bool) {
         guard !channelSettling else { return }
         let width = width > 1 ? width : channelWidth
+        // 预测落点 = 位移 + 速度 × 0.2 秒
+        let velocity = cancelled ? 0 : (predicted - translation) / 0.2
         if DYClassicChannelDrag.opensAuthor(authorEdge: channelAuthorEdge, translation: translation,
                                             predicted: predicted, width: width, cancelled: cancelled) {
             cancelChannelDrag()
@@ -4224,9 +4228,9 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         }
         if !cancelled, let dest = channelNeighbor, width > 1,
            DYClassicChannelDrag.commits(translation: translation, predicted: predicted, width: width) {
-            commitChannelDrag(to: dest)
+            commitChannelDrag(to: dest, velocity: velocity)
         } else {
-            cancelChannelDrag()
+            cancelChannelDrag(velocity: velocity)
         }
     }
 
@@ -4244,33 +4248,48 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         authorTarget = author
     }
 
-    private func commitChannelDrag(to dest: DYTab, duration: TimeInterval = 0.22) {
+    private func commitChannelDrag(to dest: DYTab, velocity: CGFloat? = nil) {
         guard !channelSettling, dest != tab else { cancelChannelDrag(); return }
         let tabs = DYClassicChannelDrag.order
         let forward = (tabs.firstIndex(of: dest) ?? 0) > (tabs.firstIndex(of: tab) ?? 0)
-        channelSettling = true
-        withAnimation(.easeOut(duration: duration)) { channelFraction = forward ? -1 : 1 }
-        let wait = UInt64(duration * 1000) + 30
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(wait))
-            finishChannel(at: dest)
-        }
+        settleChannel(to: forward ? -1 : 1, velocity: velocity) { finishChannel(at: dest) }
     }
 
-    private func cancelChannelDrag() {
-        guard channelFraction != 0 || channelNeighbor != nil else { return }
-        channelSettling = true
-        withAnimation(.easeOut(duration: 0.22)) { channelFraction = 0 }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(230))
+    private func cancelChannelDrag(velocity: CGFloat = 0) {
+        guard channelSlide.fraction != 0 || channelNeighbor != nil else { return }
+        settleChannel(to: 0, velocity: velocity) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                channelFraction = 0
+                channelSlide.move(to: 0)
                 channelNeighbor = nil
                 channelAuthorEdge = false
                 channelSettling = false
             }
+        }
+    }
+
+    /// 滑到位再收尾。velocity 为 nil = 点按切换，没有手指速度可接
+    private func settleChannel(to goal: CGFloat, velocity: CGFloat?, done: @escaping () -> Void) {
+        channelSettling = true
+        channelSettleToken &+= 1
+        let token = channelSettleToken
+        let width = Double(max(channelWidth, 1))
+        let curve = velocity.map {
+            DYSettleCurve(distance: Double(goal - channelSlide.fraction) * width, velocity: Double($0), page: width, turning: goal != 0)
+        } ?? .tap
+        let finish = {
+            guard token == channelSettleToken else { return }
+            channelSettleToken &+= 1
+            done()
+        }
+        withAnimation(DYMotion.settle(curve), completionCriteria: .logicallyComplete) {
+            channelSlide.move(to: goal)
+        } completion: { finish() }
+        // 动画半路切到后台时系统可能不回调；没有这一手，切频道会一直锁着
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(curve.duration * 1000) + 350))
+            finish()
         }
     }
 
@@ -4281,7 +4300,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 tab = target
-                channelFraction = 0
+                channelSlide.move(to: 0)
                 channelNeighbor = nil
                 channelAuthorEdge = false
                 channelSettling = false
@@ -4299,7 +4318,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                     ForEach(shownChannels, id: \.self) { channel in
                         channelPage(channel)
                             .frame(width: width, height: geo.size.height)
-                            .offset(x: channelOffset(channel, width: width))
+                            .modifier(DYChannelOffset(slide: channelSlide, step: channelStep(channel), width: width))
                             .allowsHitTesting(channel == tab && !channelSettling)
                     }
                 }
@@ -4410,7 +4429,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
 
     /// 高亮的频道：点按 / 拖过一半就先移过去，不等画面停稳。
     private var highlightedChannel: DYTab {
-        abs(channelFraction) > 0.5 ? (channelNeighbor ?? tab) : tab
+        channelSlide.pastHalf ? (channelNeighbor ?? tab) : tab
     }
 
     /// 上栏悬浮在画面上：直播 / 关注 / 推荐一条居中的玻璃胶囊，搜索单独一颗放右侧。
@@ -4445,7 +4464,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             .padding(4)
             .frame(height: DYFloatingBar.headerHeight)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .animation(.snappy(duration: 0.25), value: highlightedChannel)
+            .animation(DYMotion.select, value: highlightedChannel)
             .layoutPriority(1)
             Spacer(minLength: 0)
             headerSearch
@@ -4679,7 +4698,7 @@ struct DYUpstreamVideoPage: View {
     /// 首页和点进去的视频各记各的沉浸，互不带入
     private var immersed: Bool { onBack == nil ? immersive.on : immersive.listOn }
     private func setImmersed(_ on: Bool) {
-        withAnimation(.easeOut(duration: 0.2)) { if onBack == nil { immersive.on = on } else { immersive.listOn = on } }
+        withAnimation(DYMotion.fade) { if onBack == nil { immersive.on = on } else { immersive.listOn = on } }
     }
     /// 沉浸只在播放时藏界面：暂停后侧栏 / 信息都回来，「更多」位仍是退出沉浸。
     /// 播放器自身的干净画面（duoCleanScreen）仍按 immersed，切暂停不重绑画中画音频。
@@ -4760,7 +4779,8 @@ struct DYUpstreamVideoPage: View {
                     .scaleEffect(1.7)
                     .foregroundStyle(theme.status.danger.color(for: scheme))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.asymmetric(insertion: .scale(scale: 0.4).combined(with: .opacity),
+                                            removal: .scale(scale: 1.25).combined(with: .opacity)))
                     .allowsHitTesting(false)
             }
 
@@ -4790,7 +4810,7 @@ struct DYUpstreamVideoPage: View {
                 }
                 // 长按加速时淡出按钮和信息，画面干净；不禁用点击区，手指按在按钮上也能继续加速。
                 .opacity(boost.boosting ? 0 : 1)
-                .animation(.easeOut(duration: 0.15), value: boost.boosting)
+                .animation(DYMotion.quick, value: boost.boosting)
             } else {
                 HStack(alignment: .bottom, spacing: 12) {
                     // 胶囊靠左：互动按钮列换到左边，文案跟着右移
@@ -4816,7 +4836,7 @@ struct DYUpstreamVideoPage: View {
                 .padding(.horizontal, chromeSidePadding)
                 .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 36 : 24))
                 .opacity(boost.boosting ? 0 : 1)
-                .animation(.easeOut(duration: 0.15), value: boost.boosting)
+                .animation(DYMotion.quick, value: boost.boosting)
             }
         }
         .overlay {
@@ -4835,7 +4855,7 @@ struct DYUpstreamVideoPage: View {
                                               fromOfflineLibrary: usesOfflineFile,
                                               onlineActionsAllowed: offlinePlayback?.onlineActionsAllowed != false))
         .preference(key: DYTouchpadActionsKey.self, value: isCurrent && onBack == nil ? DYTouchpadActions(id: item.id, view: AnyView(actions(fg))) : nil)
-        .animation(.snappy, value: heart)
+        .animation(DYMotion.pop, value: heart)
         .onChange(of: isCurrent) { _, c in
             if !c { dm.showInput = false; showForwardBubble = false }
             if c, onBack == nil { DYBoostRouter.shared.adopt(boost) }
@@ -5022,13 +5042,13 @@ struct DYUpstreamVideoPage: View {
             .padding(.bottom, DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
-            .animation(.easeOut(duration: 0.2), value: layout)
+            .animation(DYMotion.fade, value: layout)
         }
         // 跟首页 conceptTopRail 一样让开右侧时间 / 电池那一列；要加在忽略安全区之前，加在外面会挪过头
         .modifier(DYStatusColumnAlign(enabled: alignsToStatusColumn, tag: "standalone"))
         .ignoresSafeArea()
         .opacity(boost.boosting ? 0 : 1)
-        .animation(.easeOut(duration: 0.15), value: boost.boosting)
+        .animation(DYMotion.quick, value: boost.boosting)
     }
 
     private func actions(_ fg: Color) -> some View {
@@ -5427,7 +5447,8 @@ struct DYClassicVideoPage: View {
                     .scaleEffect(1.7)
                     .foregroundStyle(theme.status.danger.color(for: scheme))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.asymmetric(insertion: .scale(scale: 0.4).combined(with: .opacity),
+                                            removal: .scale(scale: 1.25).combined(with: .opacity)))
                     .allowsHitTesting(false)
             }
 
@@ -5458,7 +5479,7 @@ struct DYClassicVideoPage: View {
                                                   + frame.maxY - window.maxY))
                             // 主页里点开的视频也要跟首页一样让开右侧时间 / 电池那一列（原来没让，按钮列压在状态列下面）
                             .modifier(DYStatusColumnAlign(enabled: alignsToStatusColumn && frame.maxX >= window.maxX - 1, tag: "page"))
-                            .animation(.easeOut(duration: 0.2), value: layout)
+                            .animation(DYMotion.fade, value: layout)
                     }
                 }
             } else if !cleanScreen && !inlineCommentVisible && !inlineNavigation && (!systemBars || verticalBarEdge == nil || bottomBar > 0) {
@@ -5512,7 +5533,7 @@ struct DYClassicVideoPage: View {
             guard !Task.isCancelled else { return }
             authorImage = image.map(circularAvatar)
         }
-        .animation(.snappy, value: heart)
+        .animation(DYMotion.pop, value: heart)
         .onChange(of: isCurrent) { _, c in if !c { dm.showInput = false } }
         // 弹幕：轮到这条时才拉（一次拉整条视频的）——共用 DYDanmakuModel
         .task(id: isCurrent) { await dm.load(item, isCurrent: isCurrent, bridge: bridge) }
@@ -6102,7 +6123,7 @@ struct DYCommentPanel: View {
             .simultaneousGesture(TapGesture().onEnded { if inputFocused, !replyAutoKeyboard { inputFocused = false } })
             .onChange(of: highlight) { _, h in
                 guard let h else { return }
-                withAnimation(.snappy) { proxy.scrollTo(h, anchor: .center) }
+                withAnimation(DYMotion.panel) { proxy.scrollTo(h, anchor: .center) }
             }
             }
             Divider()
@@ -6191,7 +6212,7 @@ struct DYCommentPanel: View {
                 .simultaneousGesture(TapGesture().onEnded { if inputFocused, !replyAutoKeyboard { inputFocused = false } })
                 .onChange(of: highlight) { _, h in
                     guard !showsCaption, let h else { return }
-                    withAnimation(.snappy) { proxy.scrollTo(h, anchor: .center) }
+                    withAnimation(DYMotion.panel) { proxy.scrollTo(h, anchor: .center) }
                 }
             }
             .id(showsCaption)

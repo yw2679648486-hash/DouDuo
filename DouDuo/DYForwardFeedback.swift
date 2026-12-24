@@ -45,7 +45,7 @@ struct DYForwardFeedbackPresentation: ViewModifier {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.25), value: receipt?.id)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : DYMotion.select, value: receipt?.id)
             .sensoryFeedback(.success, trigger: receipt?.id) { _, next in next != nil }
             .task(id: pending?.id) {
                 guard let pending else { return }

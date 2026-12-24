@@ -175,7 +175,7 @@ struct DYOfflineDownloadScreen: View {
                 .glassEffect(.regular.interactive(downloadButtonEnabled), in: .capsule)
                 .contentShape(.capsule)
                 .opacity(downloadButtonEnabled ? 1 : 0.45)
-                .animation(reduceMotion || !downloading ? nil : .easeInOut(duration: 0.28), value: downloads.progress?.saved)
+                .animation(reduceMotion || !downloading ? nil : DYMotion.panel, value: downloads.progress?.saved)
                 .accessibilityHidden(true)
             }
             .buttonStyle(.plain)

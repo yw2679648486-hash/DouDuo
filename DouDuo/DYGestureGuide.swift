@@ -54,13 +54,13 @@ struct DYGestureGuideOverlay: ViewModifier {
                 // 等首页第一条视频起来再弹，不和启动动画抢
                 try? await Task.sleep(for: .seconds(1.2))
                 guard eligible, !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { visible = true }
+                withAnimation(DYMotion.fade) { visible = true }
             }
     }
 
     private func dismiss() {
         shown = true
-        withAnimation(.easeOut(duration: 0.2)) { visible = false }
+        withAnimation(DYMotion.fade) { visible = false }
     }
 }
 

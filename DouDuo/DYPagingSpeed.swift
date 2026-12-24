@@ -224,6 +224,10 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     private var start = CGPoint.zero
     private var startTime: CFTimeInterval = 0
     private var animationDuration: TimeInterval = 0
+    private var curve = DYSettleCurve.advance
+    /// 松手速度（pt/秒，正 = 往下一条），收尾动画接着它走
+    private var releaseVelocity: CGFloat = 0
+    private var ticked = false
     private var link: CADisplayLink?
     private let displayTarget = DYPagingDisplayTarget()
     private var boundsObservation: NSKeyValueObservation?
@@ -332,6 +336,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         }
         targetID = items[index]
         target = targetContentOffset.pointee
+        releaseVelocity = v * 1000
         // Prevent system deceleration; CADisplayLink then moves to the system-selected page.
         targetContentOffset.pointee = scrollView.contentOffset
     }
@@ -340,11 +345,12 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         guard target != nil else { return }
         start = scrollView.contentOffset; startTime = CACurrentMediaTime()
         expected = start; jumpFixes = 0; earlyFired = false; prestarted = false
-        // 剩余距离越长越久（0.22–0.32s），不再固定 0.10s 一闪而过
+        ticked = false
+        // 剩余距离越长越久（0.20–0.26s），起步速度接着手指走
         if let t = target {
-            let remain = abs(t.y - scrollView.contentOffset.y) / max(scrollView.bounds.height, 1)
-            // 收到 0.16–0.22s：仍是推上来的减速，不是 0.10s 的闪
-            animationDuration = 0.16 + 0.06 * Double(min(remain, 1))
+            curve = DYSettleCurve(distance: Double(t.y - scrollView.contentOffset.y), velocity: Double(releaseVelocity),
+                                  page: Double(scrollView.bounds.height), turning: targetID != currentID())
+            animationDuration = curve.duration
         } else { animationDuration = duration }
         let next = CADisplayLink(target: displayTarget, selector: #selector(DYPagingDisplayTarget.tick(_:)))
         DDFrameRateCap.apply(to: next)
@@ -379,19 +385,22 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         // Re-resolve the stable item, never write an index captured from an older list.
         let target = CGPoint(x: capturedTarget.x,
                              y: CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top)
-        let fraction = min(1, max(0, (CACurrentMediaTime() - startTime) / animationDuration))
-        if Self.earlyStart > 0, !earlyFired, CACurrentMediaTime() - startTime >= animationDuration - Self.earlyStart {
+        // 按「这一帧什么时候亮出来」算位置，不按代码跑到这里的时刻：主线程偶尔晚几毫秒，画面也不会一抖一抖
+        if !ticked { ticked = true; startTime = displayLink.timestamp }
+        let elapsed = displayLink.targetTimestamp - startTime
+        let fraction = min(1, max(0, elapsed / animationDuration))
+        if Self.earlyStart > 0, !earlyFired, elapsed >= animationDuration - Self.earlyStart {
             earlyFired = true
             Self.settleEndsAt = startTime + animationDuration
             DYLiveModel.log("DDSETTLE-EARLY \(targetID.suffix(6)) 剩 \(Int(Self.earlyStart * 1000))ms 起播")
             DDAudioFloor.commit(targetID, via: "settle-early")
             didSettle(targetID)
         }
-        if !prestarted, CACurrentMediaTime() - startTime >= animationDuration - Self.prestartLead {
+        if !prestarted, elapsed >= animationDuration - Self.prestartLead {
             prestarted = true
             NotificationCenter.default.post(name: Self.prestart, object: nil, userInfo: ["id": targetID])
         }
-        let progress = 1 - pow(1 - fraction, 3)
+        let progress = CGFloat(curve.value(at: elapsed))
         let p = CGPoint(x: start.x + (target.x - start.x) * progress,
                         y: start.y + (target.y - start.y) * progress)
         expected = p
@@ -422,8 +431,10 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         target = CGPoint(x: scroll.contentOffset.x, y: y)
         start = scroll.contentOffset; startTime = CACurrentMediaTime()
         expected = start; jumpFixes = 0; earlyFired = false; prestarted = false
-        // 比手滑收尾（0.16–0.22s）慢一点：没有手指带着，要看得出是「滑上来」而不是闪过去
-        animationDuration = 0.34
+        // 比手滑收尾慢一点：没有手指带着，要看得出是「滑上来」而不是闪过去
+        ticked = false
+        curve = .advance
+        animationDuration = curve.duration
         let next = CADisplayLink(target: displayTarget, selector: #selector(DYPagingDisplayTarget.tick(_:)))
         DDFrameRateCap.apply(to: next)
         link = next; next.add(to: .main, forMode: .common)

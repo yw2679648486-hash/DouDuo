@@ -690,7 +690,7 @@ struct FCFeedbackScreen: View {
                                        videoBytes: draft.video?.bytes, logAttached: logData != nil, status: .received)
             FCFeedbackStore.shared.add(rec)
             FCFeedbackApp.log("ui 反馈 已提交 \(id)")
-            withAnimation(.snappy) { done = rec }
+            withAnimation(DYMotion.panel) { done = rec }
         } catch {
             FCFeedbackApp.log("ui 反馈 提交失败 \(error.localizedDescription)")
             self.error = (error as? URLError).map { _ in "网络连不上，检查一下网络再试" } ?? error.localizedDescription

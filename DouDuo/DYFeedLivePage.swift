@@ -251,7 +251,7 @@ struct DYFeedLivePage: View {
             DYTikTokBarButton(icon: "arrowshape.turn.up.right.fill", text: "转发", tint: fg,
                               id: "douyin.feed.live.share", name: "转发直播间") {
                 DYLiveModel.log("DDFORWARD live share tap open=\(shareOpen) bar=bottom")
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { shareOpen.toggle() }
+                withAnimation(DYMotion.pop) { shareOpen.toggle() }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareAnchor = $0 }
         }
@@ -265,7 +265,7 @@ struct DYFeedLivePage: View {
         DYConceptLiveColumn(likes: liveLikes.map(DYFormat.count) ?? "", viewers: liveViewers ?? live.viewers,
                             total: liveTotal ?? "", tint: fg, enter: enter, share: {
             DYLiveModel.log("DDFORWARD live share tap open=\(shareOpen)")
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { shareOpen.toggle() }
+            withAnimation(DYMotion.pop) { shareOpen.toggle() }
         }, anchor: { shareAnchor = $0 })
     }
 
@@ -297,7 +297,7 @@ struct DYFeedLivePage: View {
 
     private var exitImmersiveButton: some View {
         DYImmersiveExitButton(tint: fg, hidesWhilePlaying: false) {
-            withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false }
+            withAnimation(DYMotion.fade) { DYImmersiveState.shared.on = false }
         }
     }
 
@@ -310,7 +310,7 @@ struct DYFeedLivePage: View {
             DYRailSlot(id: "douyin.feed.live.share", icon: "arrowshape.turn.up.right", text: "转发", tint: fg, label: "转发直播间",
                        reservesText: true, onFrame: { shareAnchor = $0 }) {
                 DYLiveModel.log("DDFORWARD live share tap open=\(shareOpen) bar=rail")
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { shareOpen.toggle() }
+                withAnimation(DYMotion.pop) { shareOpen.toggle() }
             },
         ], tint: fg, moreID: "douyin.feed.live.more") {
             var out = [
@@ -633,7 +633,7 @@ private struct DYConceptLiveShareOverlay: ViewModifier {
             .overlay {
                 if open, isCurrent {
                     DYConceptShareBubble(anchor: anchor, title: "分享直播间", url: url, text: text) {
-                        withAnimation(.easeOut(duration: 0.2)) { open = false }
+                        withAnimation(DYMotion.fade) { open = false }
                     }
                     .transition(.scale(scale: 0.1, anchor: .trailing).combined(with: .opacity))
                 }

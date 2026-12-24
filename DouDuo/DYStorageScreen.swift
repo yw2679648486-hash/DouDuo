@@ -184,7 +184,7 @@ struct DYStorageScreen: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: cleanupSucceeded)
+        .animation(reduceMotion ? nil : DYMotion.fade, value: cleanupSucceeded)
     }
 
     private func refresh() async {

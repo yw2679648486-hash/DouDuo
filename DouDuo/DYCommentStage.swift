@@ -99,14 +99,14 @@ struct DYCommentStage<Feed: View, Author: View>: View {
                     if padActive {
                         DYTouchpadPane(onTap: {
                             if liveHere { DYLiveModel.log("DDTOUCHPAD tap → 进直播间"); onLiveTap?(); return }
-                            withAnimation(.easeInOut(duration: 0.25)) { padShown = false }
+                            withAnimation(DYMotion.fade) { padShown = false }
                             lastTouch = Date()
                             armPad()
                         }, onPage: onPage, hint: liveHere ? "轻点进入直播间" : nil)
                         .transition(.opacity)
                     }
                 }
-                .animation(.easeInOut(duration: 0.35), value: padActive)
+                .animation(DYMotion.panel, value: padActive)
                 .overlay(alignment: .leading) {
                     if layout.sideBySide { Color(uiColor: .separator).frame(width: 0.5) }
                 }
@@ -145,7 +145,7 @@ struct DYCommentStage<Feed: View, Author: View>: View {
         }
         // 点了右侧菜单的评论键（它是 toggle）：不管开关往哪边变，都回到评论
         .onChange(of: showComments) { _, _ in
-            if padShown, padLayout { withAnimation(.easeInOut(duration: 0.25)) { padShown = false }; lastTouch = Date(); armPad() }
+            if padShown, padLayout { withAnimation(DYMotion.fade) { padShown = false }; lastTouch = Date(); armPad() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
@@ -153,9 +153,9 @@ struct DYCommentStage<Feed: View, Author: View>: View {
             lastTouch = Date()
         }
         .background((layout.resident ? Color.black : theme.media.strongScrim.color(for: scheme)).ignoresSafeArea())
-        .animation(showSearch ? nil : .snappy, value: layout.resident)
-        .animation(!showSearch && layout.sideBySide ? .snappy : nil, value: showComments)
-        .animation(showSearch ? nil : .snappy, value: authorPane?.id)
+        .animation(showSearch ? nil : DYMotion.panel, value: layout.resident)
+        .animation(!showSearch && layout.sideBySide ? DYMotion.panel : nil, value: showComments)
+        .animation(showSearch ? nil : DYMotion.panel, value: authorPane?.id)
         .modifier(DYInlineCommentOverlay(placement: placement, bridge: bridge, aweme: aweme,
                                          sheetVideoFrame: DYInlineCommentPlacement.sheetVideoFrame(
                                             geo, aweme: aweme,
@@ -185,7 +185,7 @@ extension DYCommentStage {
                 let idle = Date().timeIntervalSince(max(armed, lastTouch))
                 let reason = keyboardUp ? "键盘弹着" : DYTouchpadHold.shared.composing ? "正在回复" : idle < Self.padDelay ? "" : "ok"
                 if reason == "ok" {
-                    withAnimation(.easeInOut(duration: 0.35)) { padShown = true }
+                    withAnimation(DYMotion.panel) { padShown = true }
                     DYLiveModel.log("DDTOUCHPAD on（评论 \(Int(Self.padDelay)) 秒没动）")
                     return
                 }

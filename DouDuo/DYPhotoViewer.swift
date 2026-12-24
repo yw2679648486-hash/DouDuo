@@ -339,13 +339,17 @@ final class DYPhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogn
         case .ended, .cancelled:
             let v = g.velocity(in: view).y
             if g.state == .ended && (progress > 0.25 || v > 900) {
-                UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: {
+                // 接着手指的速度往下走（单位：每秒走完剩余距离的几倍）
+                let left = max(self.view.bounds.height - max(0, t.y), 1)
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1,
+                               initialSpringVelocity: min(max(v, 0) / left, 12), options: .allowUserInteraction, animations: {
                     self.scroll.transform = CGAffineTransform(translationX: t.x, y: self.view.bounds.height).scaledBy(x: 0.6, y: 0.6)
                     self.scroll.alpha = 0
                     self.onDismissProgress?(1)
                 }) { _ in self.onDismiss?() }
             } else {
-                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, animations: {
+                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0,
+                               options: .allowUserInteraction, animations: {
                     self.scroll.transform = .identity
                     self.onDismissProgress?(0)
                 })

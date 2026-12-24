@@ -304,7 +304,7 @@ struct DYConceptNavCapsule: View {
     private func setMore(_ open: Bool) {
         guard open != moreOpen else { return }
         // 弹出用低阻尼弹簧（会冲过头再回来，像「咚」一下）；收回用短促的缓入，不拖泥带水
-        withAnimation(open ? .spring(response: 0.34, dampingFraction: 0.55) : .easeIn(duration: 0.16)) { moreOpen = open }
+        withAnimation(open ? DYMotion.pop : DYMotion.leave) { moreOpen = open }
     }
 
     /// 展开的「更多」面板（含弹出 / 收回动画）

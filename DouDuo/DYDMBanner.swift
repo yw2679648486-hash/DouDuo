@@ -372,8 +372,8 @@ struct DYDMBannerModifier: ViewModifier {
                 .transition(DYDMBannerPolicy.animates(reduceMotion: reduceMotion) ? .move(edge: .top).combined(with: .opacity) : .opacity)
             }
         }
-        .animation(DYDMBannerPolicy.animates(reduceMotion: reduceMotion) ? .easeOut(duration: 0.25) : nil, value: center.visible)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: offlineDownloads.banner?.id)
+        .animation(DYDMBannerPolicy.animates(reduceMotion: reduceMotion) ? DYMotion.fade : nil, value: center.visible)
+        .animation(reduceMotion ? nil : DYMotion.fade, value: offlineDownloads.banner?.id)
         .onChange(of: messagesVisible) { _, open in
             if open { center.dismiss() }
         }

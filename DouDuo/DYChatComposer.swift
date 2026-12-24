@@ -70,8 +70,8 @@ struct DYChatComposer: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("douyin.messages.composer")
         }
-        .animation(.easeOut(duration: 0.15), value: focused)
-        .animation(.easeOut(duration: 0.2), value: emojiOpen)
+        .animation(DYMotion.quick, value: focused)
+        .animation(DYMotion.fade, value: emojiOpen)
         .onChange(of: active) { _, active in if !active { focused = false; emojiOpen = false } }
         .onChange(of: focused) { _, focused in
             model.isEditing = focused

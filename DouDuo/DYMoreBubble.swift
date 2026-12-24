@@ -19,12 +19,12 @@ import UIKit
         model.items = items()
         window?.isHidden = false
         DYLiveModel.log("DDMORE open n=\(model.items.count)")
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.55)) { model.open = true }
+        withAnimation(DYMotion.pop) { model.open = true }
     }
 
     static func close() {
         guard model.open else { return }
-        withAnimation(.easeIn(duration: 0.16)) { model.open = false }
+        withAnimation(DYMotion.leave) { model.open = false }
         Task {
             try? await Task.sleep(for: .milliseconds(220))
             if !model.open { window?.isHidden = true }

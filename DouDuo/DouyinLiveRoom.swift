@@ -1768,7 +1768,7 @@ struct DYLiveFeed: View {
                           previewFillTrailing: previewFillChrome.trailing,
                           splitRole: menuSplitRole(placement.role),
                           splitAction: {
-                              if canManualSplit { withAnimation(.easeInOut(duration: 0.2)) { manualSplit.toggle() } }
+                              if canManualSplit { withAnimation(DYMotion.fade) { manualSplit.toggle() } }
                               else { performSplitToggle(role: placement.role, eligible: layout.stable.decision.layout) }
                           })
                 }
@@ -1805,8 +1805,8 @@ struct DYLiveFeed: View {
                     .padding(.top, chrome.top)
                     .frame(width: shown.interaction.width, height: shown.interaction.height, alignment: .topLeading)
                     .position(x: shown.interaction.midX, y: shown.interaction.midY)
-                    .animation(.easeInOut(duration: 0.2), value: showDiscover)
-                    .animation(.easeInOut(duration: 0.2), value: followStripExpanded)
+                    .animation(DYMotion.fade, value: showDiscover)
+                    .animation(DYMotion.fade, value: followStripExpanded)
                 }
                 if placement.role != .hidden {
                     layoutToggle(placement, eligible: layout.stable.decision.layout)
@@ -1935,7 +1935,7 @@ struct DYLiveFeed: View {
             DYLiveModel.log("DDLIVEMODULE apply \(request.action) token=\(request.token)")
             switch request.action {
             case .followedLive:
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(DYMotion.fade) {
                     if followStripExpanded {
                         followStripExpanded = false
                     } else {
@@ -1944,7 +1944,7 @@ struct DYLiveFeed: View {
                     }
                 }
             case .discover:
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(DYMotion.fade) {
                     followStripExpanded = false
                     showDiscover = true
                 }
@@ -2152,7 +2152,7 @@ struct DYLiveFeed: View {
     private var discoverBar: some View {
         HStack(spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showDiscover.toggle() }
+                withAnimation(DYMotion.fade) { showDiscover.toggle() }
             } label: {
                 Image(systemName: showDiscover ? "xmark" : "square.grid.2x2")
                     .font(.subheadline.weight(.semibold))
@@ -2173,7 +2173,7 @@ struct DYLiveFeed: View {
         VStack(alignment: .leading, spacing: 14) {
             if !classicPreviewChrome {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
+                    withAnimation(DYMotion.fade) { showDiscover = false }
                 } label: {
                     Text("关闭")
                         .font(.subheadline.weight(.medium))
@@ -2237,7 +2237,7 @@ struct DYLiveFeed: View {
             model.select(zone, bridge)
         }
         if !classicPreviewChrome {
-            withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
+            withAnimation(DYMotion.fade) { showDiscover = false }
         }
     }
 
@@ -2368,7 +2368,7 @@ struct DYLiveFeed: View {
     /// 简洁 / 极简没有发现和人数按钮。关闭键单独占这一行，高度与那两个按钮相同。
     private var railFollowDismiss: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { followStripExpanded = false }
+            withAnimation(DYMotion.fade) { followStripExpanded = false }
         } label: {
             Image(systemName: "xmark")
                 .font(.subheadline.weight(.semibold))
@@ -2486,9 +2486,9 @@ struct DYLiveFeed: View {
                 // 刻意复用分页这一个手势，不再叠第二层 simultaneousGesture，避免影响上滑换台。
                 if model.entered, DYLiveRoomSwipe.isHorizontal(width: value.translation.width, height: value.translation.height) {
                     switch DYLiveRoomSwipe.action(width: value.translation.width, clean: model.clean) {
-                    case .clean: withAnimation(.easeInOut(duration: 0.2)) { model.clean = true }
+                    case .clean: withAnimation(DYMotion.fade) { model.clean = true }
                     case .leave: model.leaveRoom()
-                    case .restore: withAnimation(.easeInOut(duration: 0.2)) { model.clean = false }
+                    case .restore: withAnimation(DYMotion.fade) { model.clean = false }
                     case .none: break
                     }
                     scrollEndTask?.cancel(); userScrolling = false; gestureStartID = nil
@@ -2529,8 +2529,7 @@ struct DYLiveFeed: View {
             keyboardMinY: frame.minY,
             keyboardMaxY: frame.maxY)
         if abs(keyboardOverlap - overlap) > 0.5 {
-            let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-            withAnimation(.easeOut(duration: min(duration, 0.35))) { keyboardOverlap = overlap }
+            withAnimation(DYMotion.keyboard) { keyboardOverlap = overlap }
         }
         if overlap > 1 { pinCurrentPage() }
     }
@@ -2557,7 +2556,7 @@ struct DYLiveFeed: View {
                         .onChange(of: draft) { _, text in if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { queuedSend = nil } }
                     Button {
                         inputFocused = false
-                        withAnimation(.easeOut(duration: 0.2)) { emojiOpen.toggle() }
+                        withAnimation(DYMotion.fade) { emojiOpen.toggle() }
                     } label: {
                         Image(systemName: emojiOpen ? "keyboard" : "face.smiling").font(.system(size: 20, weight: .regular))
                             .frame(width: 36, height: 40).contentShape(Rectangle())
@@ -2728,7 +2727,7 @@ private struct DYLiveRoomPage: View {
     private func likeTapped(at point: CGPoint, in size: CGSize) {
         let heart = DYLiveLikeHeart(id: UUID(), x: point.x, y: point.y,
                                     tilt: Double.random(in: -18...18))
-        withAnimation(.easeOut(duration: 0.15)) { likeHearts.append(heart) }
+        withAnimation(DYMotion.quick) { likeHearts.append(heart) }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
             likeHearts.removeAll { $0.id == heart.id }
@@ -2745,7 +2744,7 @@ private struct DYLiveRoomPage: View {
     /// 有触摸就把控件叫回来，并重新计时；隐藏期间任何点击都走这里。
     private func wakeChrome() {
         if chromeHidden {
-            withAnimation(.easeInOut(duration: 0.18)) { chromeHidden = false }
+            withAnimation(DYMotion.fade) { chromeHidden = false }
         }
         chromeIdleToken &+= 1
     }
@@ -2854,7 +2853,7 @@ private struct DYLiveRoomPage: View {
                     Color.clear.allowsHitTesting(false)
                 } else if model.clean {
                     // 清屏：界面上什么都不留（官方同款），点任意处或左滑恢复，再右滑退出
-                    Button { withAnimation(.easeInOut(duration: 0.2)) { model.clean = false } } label: {
+                    Button { withAnimation(DYMotion.fade) { model.clean = false } } label: {
                         Color.clear.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -3010,7 +3009,7 @@ private struct DYLiveRoomPage: View {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard isCurrent, model.entered, isLandscape, !model.clean, keyboardOverlap <= 0 else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) { chromeHidden = true }
+                    withAnimation(DYMotion.fade) { chromeHidden = true }
                 }
             }
             .onChange(of: isLandscape) { _, _ in wakeChrome() }
@@ -3067,7 +3066,7 @@ private struct DYLiveRoomPage: View {
                         .allowsHitTesting(false)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: likeToast)
+            .animation(DYMotion.fade, value: likeToast)
         }
         #if DEBUG
         .accessibilityElement(children: .contain)
@@ -3217,7 +3216,7 @@ private struct DYLiveRoomPage: View {
 
     /// 铺满 / 还原（预览和进房都一直显示）：画面和屏幕同方向时裁剪铺满（横对横、竖对竖）；方向不同点了画面不变
     private var fillButton: some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { model.fillScreen.toggle() } } label: {
+        Button { withAnimation(DYMotion.fade) { model.fillScreen.toggle() } } label: {
             Image(systemName: model.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))
@@ -3283,17 +3282,21 @@ struct DYLiveLikeHeart: Identifiable, Equatable {
 private struct DYLiveLikeHeartView: View {
     let heart: DYLiveLikeHeart
     let tint: Color
-    @State private var shown = false
+    @State private var shown = false, rising = false
     var body: some View {
         Image(systemName: "heart.fill")
             .font(.system(size: 64))
             .foregroundStyle(tint)
             .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-            .rotationEffect(.degrees(heart.tilt))
+            // 先弹出来，再往上飘着变淡；以前边长大边消失，还没看清就没了
             .scaleEffect(shown ? 1.0 : 0.3)
-            .opacity(shown ? 0 : 1)
-            .position(x: heart.x, y: heart.y - (shown ? 90 : 0))
-            .onAppear { withAnimation(.easeOut(duration: 0.85)) { shown = true } }
+            .rotationEffect(.degrees(heart.tilt))
+            .opacity(rising ? 0 : 1)
+            .position(x: heart.x, y: heart.y - (rising ? 90 : 0))
+            .onAppear {
+                withAnimation(DYMotion.pop) { shown = true }
+                withAnimation(.easeIn(duration: 0.6).delay(0.25)) { rising = true }
+            }
     }
 }
 

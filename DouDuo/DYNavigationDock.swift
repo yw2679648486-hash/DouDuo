@@ -193,7 +193,7 @@ struct DYHiddenWhilePlaying: ViewModifier {
         let hidden = enabled && !DYPlaybackVisibility.shared.paused
         content
             .opacity(hidden ? 0 : 1)
-            .animation(.easeOut(duration: 0.2), value: hidden)
+            .animation(DYMotion.fade, value: hidden)
             .background(Color.clear.contentShape(Rectangle()))
             .contentShape(Rectangle())
     }
@@ -244,8 +244,8 @@ struct DYClassicBottomBar: View {
         .environment(\.colorScheme, overVideo ? .dark : scheme)
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
-        .animation(.easeOut(duration: 0.2), value: immersive)
-        .animation(.snappy(duration: 0.25), value: tab)
+        .animation(DYMotion.fade, value: immersive)
+        .animation(DYMotion.select, value: tab)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.bottomBar")
     }

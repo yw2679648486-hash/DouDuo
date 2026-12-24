@@ -231,7 +231,7 @@ enum DYMedia {
         "Referer": "https://www.douyin.com/",
     ]
     static func asset(_ url: URL) -> AVURLAsset {
-        AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        AVURLAsset(url: DYVideoLine.first(url), options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
     /// 直播（VLC 用）：Referer 要 live.douyin.com
     static var liveHeaders: [String: String] {
@@ -301,7 +301,7 @@ final class PageLife {
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            withAnimation(.easeOut(duration: 0.15)) { self.on = false }
+            withAnimation(DYMotion.quick) { self.on = false }
         }
     }
 
@@ -376,7 +376,7 @@ struct DDBoostFade<Content: View>: View {
     var body: some View {
         content()
             .opacity(router.boosting ? 0 : 1)
-            .animation(.easeOut(duration: 0.15), value: router.boosting)
+            .animation(DYMotion.quick, value: router.boosting)
     }
 }
 
@@ -586,6 +586,9 @@ struct PlayerPage: View {
     /// 页面是否还挂着：延后执行的建播放器要先看它（页面被回收后不能再领预热池的播放器）
     @State private var pageLife = PageLife()
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
+    @AppStorage(DYVideoEnhance.interpolateKey) private var interpolates = false
+    @AppStorage(DYVideoEnhance.upscaleKey) private var upscales = false
+    private var enhanceMode: DYVideoEnhance.Mode { .init(interpolate: interpolates, upscale: upscales) }
     @State private var videoScale: CGFloat = 1
     @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
@@ -689,7 +692,7 @@ struct PlayerPage: View {
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .scaleEffect(placement.scale)
                     .offset(x: placement.offset.width, y: placement.offset.height)
-                    .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
+                    .animation(commentReduceMotion ? nil : DYMotion.panel, value: showsVideoAboveComments)
                     .allowsHitTesting(false)
                 }
             } else {
@@ -718,7 +721,7 @@ struct PlayerPage: View {
                                                            raisesFit: !showsVideoAboveComments))
                     .scaleEffect(lift.scale)
                     .offset(x: lift.offset.width, y: lift.offset.height)
-                    .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
+                    .animation(commentReduceMotion ? nil : DYMotion.panel, value: showsVideoAboveComments)
                 }
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
@@ -772,7 +775,7 @@ struct PlayerPage: View {
             // Duo 上 66pt 正好在顶栏下面；其他手机的顶栏让到了安全区下沿，角标跟着往下让
             .padding(.leading, 14)
             .padding(.top, DYDuoMetrics.isDuoHardware ? 66 * ui : DYDuoMetrics.windowSafeTop + 56)
-            .animation(commentReduceMotion ? nil : .easeOut(duration: 0.18), value: offlineBadgeVisible)
+            .animation(commentReduceMotion ? nil : DYMotion.fade, value: offlineBadgeVisible)
         }
         .overlay(alignment: .bottom) {
             // 沉浸模式平时不画进度条；横滑快进期间临时显示一条只读进度，松手即收
@@ -1102,6 +1105,14 @@ struct PlayerPage: View {
                             .opacity(nextOpacity)
                             .allowsHitTesting(false)
                     }
+                    // 超分 / 插帧后的画面盖在系统画面上；用不了时自己藏起来，露出下面的
+                    if isActive, enhanceMode.isOff == false {
+                        DYEnhanceSurface(player: player, watch: ffWatch, fillWidth: fillsVideoPlane, mode: enhanceMode,
+                                         allowed: layerReady && nextPlayer == nil && hdPlayer == nil && !pictureInPicture.windowOpen)
+                            .ignoresSafeArea(edges: playbackSafeAreaEdges)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
             } else {
                 ProgressView().tint(.white)
@@ -1284,10 +1295,10 @@ struct PlayerPage: View {
             onPinchEnded: { scale in
                 // 用识别器的最终 scale 提交全局铺满偏好，松手后缩放回到 1。
                 DYVideoFit.applyPinchEnd(magnitude: scale, endedNormally: true, notify: onFillWidthChange)
-                withAnimation(.snappy(duration: 0.22)) { videoScale = DYVideoFit.releasedScale }
+                withAnimation(DYMotion.select) { videoScale = DYVideoFit.releasedScale }
             },
             onPinchCancelled: {
-                withAnimation(.snappy(duration: 0.22)) { videoScale = DYVideoFit.releasedScale }
+                withAnimation(DYMotion.select) { videoScale = DYVideoFit.releasedScale }
             }
         )
     }
@@ -1691,7 +1702,7 @@ struct PlayerPage: View {
                 // 等高清出两帧画面再盖上去，声音同时交接
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                     guard player === low, hdPlayer === hd else { return }
-                    withAnimation(.easeInOut(duration: 0.15)) { hdVisible = true }
+                    withAnimation(DYMotion.quick) { hdVisible = true }
                     low.isMuted = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { finishUpgrade(low, hd) }
                 }
@@ -2281,7 +2292,7 @@ struct PlayerPage: View {
                 failVLC(v)
             }
         }
-        v.play(url: source, autoplay: isPlaying, headers: DYMedia.headers)
+        v.play(url: DYVideoLine.first(source), autoplay: isPlaying, headers: DYMedia.headers)
         if knownDuration > 0 { v.setKnownDuration(knownDuration) }
         watchVLC(v)
         #if DEBUG

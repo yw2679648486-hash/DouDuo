@@ -612,7 +612,7 @@ final class DYCollectPrompt: ObservableObject {
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { self?.awemeID = nil }
+            withAnimation(DYMotion.panel) { self?.awemeID = nil }
         }
     }
 
@@ -654,8 +654,8 @@ struct DYCollectPromptHost: ViewModifier {
                     .accessibilityIdentifier("douyin.collect.prompt")
                 }
             }
-            .animation(.snappy, value: prompt.awemeID)
-            .animation(.snappy, value: done)
+            .animation(DYMotion.panel, value: prompt.awemeID)
+            .animation(DYMotion.panel, value: done)
             .sheet(item: Binding(get: { prompt.owner == owner ? prompt.picking.map { DYMoveRequest(ids: [$0]) } : nil },
                                  set: { prompt.picking = $0?.ids.first })) { r in
                 if let bridge = DouyinBridge.primary {

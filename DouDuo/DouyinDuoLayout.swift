@@ -634,7 +634,7 @@ struct DYInlineCommentOverlay: ViewModifier {
                         .accessibilityAddTraits(.isModal)
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy, value: placement != nil)
+                .animation(reduceMotion ? nil : DYMotion.panel, value: placement != nil)
             }
     }
 }
@@ -754,7 +754,7 @@ private struct DYEdgePanelSurface<Panel: View>: View {
                     dragOffset = min(height, max(0, offset))
                 }, finish: { shouldClose in
                     if shouldClose { onClose() }
-                    else { withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { dragOffset = 0 } }
+                    else { withAnimation(reduceMotion ? nil : DYMotion.select) { dragOffset = 0 } }
                 }))
         }
         .frame(width: width, height: height, alignment: .top)
@@ -969,8 +969,8 @@ struct DYCommentPlayerLayout<Video: View>: View {
             .onChange(of: layout.resident && layout.sideBySide, initial: true) { _, bookFold in
                 bookFoldComments = bookFold
             }
-            .animation(!searchPresented && layout.sideBySide ? .snappy : nil, value: showComments)
-            .animation(searchPresented ? nil : .snappy, value: layout.resident)
+            .animation(!searchPresented && layout.sideBySide ? DYMotion.panel : nil, value: showComments)
+            .animation(searchPresented ? nil : DYMotion.panel, value: layout.resident)
             .modifier(DYInlineCommentOverlay(placement: placement, bridge: bridge, aweme: commentItem,
                                              focus: focus,
                                              sheetVideoFrame: DYInlineCommentPlacement.sheetVideoFrame(

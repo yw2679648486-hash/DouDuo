@@ -7,9 +7,10 @@ enum DDFrameRateCap {
     static let key = "douduo_cap60_v1"
     static var on: Bool { UserDefaults.standard.bool(forKey: key) }
 
-    /// 动画用：开了省电帧率就限 60，没开不设（跟屏幕走，ProMotion 上 120）
+    /// 动画用：开了省电帧率就限 60；没开就明说要 120，不说的话系统在高刷屏上常常只给 60–80
     static func apply(to link: CADisplayLink) {
-        if on { link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60) }
+        link.preferredFrameRateRange = on ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+                                          : CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     }
 
     /// 诊断探针用：只量间隔、不画东西，没必要把屏幕拉到 120Hz

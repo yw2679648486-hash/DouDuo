@@ -12,7 +12,7 @@ import UIKit
     static func show(_ text: String, icon: String = "checkmark.circle.fill", haptic: Bool = true, duration: Double = 1.6) {
         install()
         if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.72)) {
+        withAnimation(DYMotion.pop) {
             model.text = text
             model.icon = icon
             model.visible = true
@@ -23,7 +23,7 @@ import UIKit
         hideTask = Task {
             try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.18)) { model.visible = false }
+            withAnimation(DYMotion.leave) { model.visible = false }
             // 收完再把窗口藏起来：最上层的全屏窗口决定状态栏显不显示，一直挂着会把沉浸 / 概念模式藏掉的时间信号顶出来
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }

@@ -313,7 +313,7 @@ struct DYExpandableTitle: View {
     }
 
     private var toggleButton: some View {
-        Button(expanded ? "收起" : "展开") { withAnimation(.snappy) { expanded.toggle() } }
+        Button(expanded ? "收起" : "展开") { withAnimation(DYMotion.panel) { expanded.toggle() } }
             .font(.caption)
             .foregroundStyle(secondary)
             .fixedSize()
@@ -341,7 +341,7 @@ struct DYExpandableTitle: View {
                     .background(alignment: .topLeading) { measured }
                     .accessibilityIdentifier("douyin.description")
                     .contentShape(Rectangle())
-                    .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
+                    .onTapGesture { if canExpand { withAnimation(DYMotion.panel) { expanded.toggle() } } }
                 if canExpand, !expanded { toggleButton }
             }
             if expanded { toggleButton }
@@ -374,7 +374,7 @@ struct DYExpandableTitle: View {
                 }
                 .accessibilityIdentifier("douyin.description")
                 .contentShape(Rectangle())
-                .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
+                .onTapGesture { if canExpand { withAnimation(DYMotion.panel) { expanded.toggle() } } }
             ZStack {
                 if canExpand { toggleButton }
             }

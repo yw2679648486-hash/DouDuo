@@ -34,8 +34,11 @@ final class DDFirstFrameWatch {
         let unfreeze: (_ rebuild: Bool, _ ms: Int) -> Void
     }
 
-    private let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
-    private weak var attachedItem: AVPlayerItem?
+    /// 看门狗停下之后，超分 / 插帧接着用同一个输出取画面（播放中再加一个输出会让画面顿一下）
+    private(set) var output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+    private(set) weak var attachedItem: AVPlayerItem?
+    /// 正在等首帧：两边同时取帧会互相抢，别人先别取
+    var watching: Bool { link != nil }
     private var link: CADisplayLink?
     private var ctx: Context?
     private(set) var startedAt: Date?
@@ -46,10 +49,18 @@ final class DDFirstFrameWatch {
     private var unfreezeStep = 0
     private var unfreezeFrom: Double = 0
 
+    private static let drawable: [String: any Sendable] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int](),
+    ]
+
     /// 还停着的时候挂上（同一个 item 重复调用无副作用）
     func attach(_ item: AVPlayerItem?) {
         guard let item, attachedItem !== item else { return }
         detach()
+        // 开了超分 / 插帧才指定格式，平时让系统给最省事的
+        output = AVPlayerItemVideoOutput(pixelBufferAttributes: DYVideoEnhance.anyOn ? Self.drawable : nil)
         item.add(output)
         attachedItem = item
     }

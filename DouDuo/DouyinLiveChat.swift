@@ -712,9 +712,9 @@ struct DYLiveChatOverlay: View {
         .clipped()
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3),
                                      .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
-        .animation(.easeOut(duration: 0.25), value: messages.last?.id)
-        .animation(.easeOut(duration: 0.2), value: messages.last?.count)
-        .animation(.easeOut(duration: 0.2), value: ticker?.id)
+        .animation(DYMotion.fade, value: messages.last?.id)
+        .animation(DYMotion.fade, value: messages.last?.count)
+        .animation(DYMotion.fade, value: ticker?.id)
         .allowsHitTesting(false)
         .accessibilityIdentifier("live.chat")
     }

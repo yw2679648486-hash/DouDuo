@@ -263,7 +263,7 @@ struct DYLiveClipView: View {
     var body: some View {
         DYLiveClipLayer(player: model.player, onReady: { model.ready = true })
             .opacity(model.ready ? 1 : 0)
-            .animation(.easeIn(duration: 0.2), value: model.ready)
+            .animation(DYMotion.fade, value: model.ready)
             .allowsHitTesting(false)
             .onAppear { model.start(url) }
             .onDisappear { model.stop() }

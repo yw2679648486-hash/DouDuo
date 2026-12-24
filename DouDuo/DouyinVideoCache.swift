@@ -288,7 +288,7 @@ actor DYVideoCache {
     }
 
     private func downloadURLs(_ item: DYAweme) -> [URL] {
-        [item.play, item.playAlt, item.playFast].compactMap { $0 }.compactMap { URL(string: $0) }
+        DYVideoLine.current.candidates([item.play, item.playAlt, item.playFast].compactMap { $0 }.compactMap { URL(string: $0) })
     }
 
     /// 较大的视频用四条 Range 请求并行下载。

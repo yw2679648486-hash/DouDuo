@@ -51,7 +51,7 @@ struct DYStorageRing: View {
         .accessibilityValue(totalLabel)
         .accessibilityIdentifier("storage.total")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: usage)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: clearing)
+        .animation(reduceMotion ? nil : DYMotion.fade, value: clearing)
     }
 
     private var slices: some View {

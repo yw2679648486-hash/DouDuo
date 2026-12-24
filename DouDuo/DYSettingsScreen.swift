@@ -18,6 +18,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
     @AppStorage(DDFrameRateCap.key) private var cap60 = false
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
+    @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYDanmakuEntry.key) private var danmakuEntryOn = DYDanmakuEntry.defaultOn
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
@@ -96,9 +97,18 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.quality.cellular")
                     }
+                    NavigationLink {
+                        DYVideoLineScreen()
+                    } label: {
+                        DDSettingRow(icon: "network", tint: DDSettingTint.blue, title: "视频线路",
+                                     subtitle: videoLine.title) { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.line")
                 } header: { Text("清晰度") } footer: {
                     Text("自动：用这条视频最清晰的一档。选固定清晰度时，没有这一档就用比它低的最近一档。")
                 }
+
+                DYEnhanceSettingSection()
 
                 Section {
                     DDSettingRow(icon: "sun.max.fill", tint: DDSettingTint.orange, title: "视频背景",
@@ -146,7 +156,7 @@ struct DYSettingsScreen: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { if danmakuEnabled { withAnimation(.snappy(duration: 0.2)) { danmakuExpanded.toggle() } } }
+                    .onTapGesture { if danmakuEnabled { withAnimation(DYMotion.select) { danmakuExpanded.toggle() } } }
                     if danmakuEnabled, danmakuExpanded {
                         DDSettingRow(icon: "line.3.horizontal.decrease", tint: DDSettingTint.orange, title: "弹幕密度") {
                             Picker("弹幕密度", selection: $density) {
@@ -182,7 +192,7 @@ struct DYSettingsScreen: View {
                         DDFoldChevron(expanded: $twoFingerExpanded, id: "settings.twoFinger.expand")
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.snappy(duration: 0.2)) { twoFingerExpanded.toggle() } }
+                    .onTapGesture { withAnimation(DYMotion.select) { twoFingerExpanded.toggle() } }
                     if twoFingerExpanded {
                         DYTwoFingerSettingRow(dir: .up, symbol: "arrow.up", title: "双指上滑").padding(.leading, 16)
                         DYTwoFingerSettingRow(dir: .down, symbol: "arrow.down", title: "双指下滑").padding(.leading, 16)
@@ -368,7 +378,7 @@ struct DDFoldChevron: View {
     @Binding var expanded: Bool
     let id: String
     var body: some View {
-        Button { withAnimation(.snappy(duration: 0.2)) { expanded.toggle() } } label: {
+        Button { withAnimation(DYMotion.select) { expanded.toggle() } } label: {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
@@ -485,7 +495,7 @@ struct DYCapsuleSizeRow: View {
             dismiss()
             // 等设置页收下去再出滑块
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { size.adjusting = true }
+                withAnimation(DYMotion.select) { size.adjusting = true }
             }
         } label: {
             DDSettingRow(icon: "plus.magnifyingglass", tint: DDSettingTint.gray, title: "胶囊大小",
@@ -530,7 +540,7 @@ struct DYCapsuleSizeAdjuster: ViewModifier {
                 Image(systemName: "capsule.portrait").font(.title2).foregroundStyle(.white.opacity(0.7))
             }
             HStack(spacing: 12) {
-                Button("恢复自动") { withAnimation(.easeOut(duration: 0.2)) { size.user = 0 } }
+                Button("恢复自动") { withAnimation(DYMotion.fade) { size.user = 0 } }
                     .buttonStyle(.bordered).tint(.white)
                     .disabled(size.user == 0)
                     .accessibilityIdentifier("capsuleSize.auto")
@@ -549,6 +559,6 @@ struct DYCapsuleSizeAdjuster: ViewModifier {
     }
 
     private func close() {
-        withAnimation(.easeOut(duration: 0.2)) { size.adjusting = false }
+        withAnimation(DYMotion.fade) { size.adjusting = false }
     }
 }

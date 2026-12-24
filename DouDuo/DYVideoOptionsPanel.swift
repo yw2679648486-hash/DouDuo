@@ -12,6 +12,8 @@ struct DYVideoOptionsPanel: View {
     @AppStorage("douyin_playback_rate_v1") private var playbackRate = 1.0
     @AppStorage("douyin_bg_play_v1") private var backgroundPlay = false
     @AppStorage("douyin_autoplay_v1") private var autoNext = false
+    @AppStorage(DYVideoEnhance.upscaleKey) private var upscales = false
+    @AppStorage(DYVideoEnhance.interpolateKey) private var interpolates = false
     @State private var listAtTop = true
     @State private var headerHeight: CGFloat = 44
     var onDislike: (() -> Void)?
@@ -55,7 +57,16 @@ struct DYVideoOptionsPanel: View {
                             }
                         }
                     }
-                    .padding(.vertical, 12)
+                    .padding(.top, 12)
+                    HStack(spacing: 0) {
+                        shortcut("超分", icon: "sparkles.tv", selected: upscales,
+                                 id: "douyin.options.upscale") { upscales.toggle() }
+                        if DYFrameProcessors.interpolationSupported {
+                            shortcut("插帧", icon: "film.stack", selected: interpolates,
+                                     id: "douyin.options.interpolate") { interpolates.toggle() }
+                        }
+                    }
+                    .padding(.bottom, 12)
 
                     VStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 10) {

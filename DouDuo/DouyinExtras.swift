@@ -1121,7 +1121,7 @@ enum DYSaver {
             return
         }
         guard let s = a.play, let u = URL(string: s) else { throw SaveError.noURL }
-        let data = try await download(u)
+        let data = try await download(DYVideoLine.first(u))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("dd-\(a.id).mp4")
         try data.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -1253,7 +1253,7 @@ struct DYGrid: View {
             .overlay(alignment: .bottom) {
                 if let focusID, !focusVisible, items.contains(where: { $0.id == focusID }) {
                     Button {
-                        withAnimation(.snappy) { proxy.scrollTo(focusID, anchor: .center) }
+                        withAnimation(DYMotion.panel) { proxy.scrollTo(focusID, anchor: .center) }
                         DYLiveModel.log("DDAUTHOR jump-to-recent id=\(focusID)")
                     } label: {
                         Label("定位到刚刚看过", systemImage: "scope")
@@ -1267,7 +1267,7 @@ struct DYGrid: View {
                     .accessibilityIdentifier("douyin.author.jumpRecent")
                 }
             }
-            .animation(.snappy, value: focusVisible)
+            .animation(DYMotion.panel, value: focusVisible)
           }
         }
     }
@@ -1489,7 +1489,7 @@ struct DYListPlayer: View {
             showComments = false
             if presentsAuthor { openAuthor(item.author) } else { onAuthor(item) }
         case .toggleImmersive:
-            withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.listOn.toggle() }
+            withAnimation(DYMotion.fade) { DYImmersiveState.shared.listOn.toggle() }
         case .toggleComments:
             if requireConnection() { showComments.toggle() }
         case .closeAuthor, .switchTab, .none: break
@@ -2203,7 +2203,7 @@ struct DYSearchScreen: View {
                                 Spacer()
                                 if history.count > Self.historyFold {
                                     Button {
-                                        withAnimation(.snappy(duration: 0.2)) { historyExpanded.toggle() }
+                                        withAnimation(DYMotion.select) { historyExpanded.toggle() }
                                     } label: {
                                         HStack(spacing: 3) {
                                             Text(historyExpanded ? "收起" : "展开")

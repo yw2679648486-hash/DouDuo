@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 s = (R / "DYStreamCache.swift").read_text(encoding="utf-8")
 plan = (R / "DYStreamPlan.swift").read_text(encoding="utf-8")
+line = (R / "DYVideoLine.swift").read_text(encoding="utf-8")
 
 def cut(a, b):
     i = s.index(a); return s[i:s.index(b, i)]
@@ -106,7 +107,7 @@ precondition(h.noteSlow("b", now: t.addingTimeInterval(70)), "暂停过后恢复
 print("CASE OK")
 '''
 src = ("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n"
-    + plan.replace("import Foundation\n", "") + stubs + cut("final class DYStreamEntry", "/// 所有条目的登记处")
+    + plan.replace("import Foundation\n", "") + line.replace("import Foundation\n", "") + stubs + cut("final class DYStreamEntry", "/// 所有条目的登记处")
     + cut("actor DYStreamGate", "final class DYLineHealth").rsplit("///", 1)[0]
     + cut("final class DYLineHealth", "final class DYStreamLoader") + loader
     + s[s.index("final class DYChunkStream"):] + main)
