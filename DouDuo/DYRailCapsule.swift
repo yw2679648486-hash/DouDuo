@@ -119,7 +119,6 @@ struct DYRailMoreLabel: View {
             .foregroundStyle(tint)
             .frame(width: d, height: d)
             .contentShape(Circle())
-            .ddMediaGlassCircle()
             .frame(width: DYRailCapsule.columnWidth)
     }
 }
@@ -140,9 +139,10 @@ struct DYRailColumn: View {
     }
 }
 
+/// 右侧按钮列不画玻璃底，只留图标（阴影由外层加）。
 private struct DYRailCapsuleBackground: ViewModifier {
     let concept: Bool
     func body(content: Content) -> some View {
-        if concept { content.ddConceptRailBackground() } else { content.ddMediaGlassCapsule() }
+        if concept { content.ddConceptRailBackground() } else { content }
     }
 }

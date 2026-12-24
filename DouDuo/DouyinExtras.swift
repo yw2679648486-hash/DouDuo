@@ -1420,6 +1420,7 @@ struct DYListPlayer: View {
     let onAuthor: (DYAweme) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var preloader = DYPreloader()
+    @State private var watch = DYWatchReporter()
     @State private var showComments = false
     @State private var toast: String?
     @State private var showSettings = false
@@ -1568,6 +1569,7 @@ struct DYListPlayer: View {
                 return
             }
             preloader.update(playback.items, current: i)
+            watch.play(playback.items[i], previous: playback.items.first { $0.id == old }, bridge: bridge)
             noteItemsWatched(playback.items)
             // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
             loadOlderIfNeeded(around: i)
@@ -1584,6 +1586,7 @@ struct DYListPlayer: View {
         .onAppear {
             if !offlineLibrary, let i = playback.items.firstIndex(where: { $0.id == playback.currentID }) {
                 preloader.update(playback.items, current: i)
+                watch.play(playback.items[i], bridge: bridge)
                 noteItemsWatched(playback.items)
                 loadOlderIfNeeded(around: i)
             }
@@ -1593,6 +1596,7 @@ struct DYListPlayer: View {
         }
         .onDisappear {
             scrollEndTask?.cancel()
+            watch.stop()
             preloader.clear()
             if hardStopOnDismiss {
                 // 关掉分享视频：播放器拆掉的同时，把音频引擎和会话一并停掉，
@@ -2513,6 +2517,7 @@ struct DYMineScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.dyMineVisible) private var mineVisible
+    @Environment(\.dyOpenSettings) private var openSettings
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     let bridge: DouyinBridge
     let onLogin: () -> Void
@@ -2561,7 +2566,7 @@ struct DYMineScreen: View {
             content
                 // 左缘右滑返回（和左上「返回」同条件：经典模式下「我的」是底部 Tab，没有上一层）
                 .dyEdgeBack(enabled: !embedded && !DDChromeMode.isClassic(chromeModeRaw)) { dismiss() }
-                .modifier(DYSystemTabBar())
+                .modifier(DYSystemTabBar(owner: embedded ? nil : .mine))
                 .navigationTitle(user?.name ?? "我的")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
@@ -2569,11 +2574,11 @@ struct DYMineScreen: View {
                     if !embedded && !DDChromeMode.isClassic(chromeModeRaw) {
                         ToolbarItem(placement: .navigation) { Button("返回", systemImage: "chevron.backward") { dismiss() } }
                     }
-                    // 嵌在信息页（简洁 / 极简）时「账号」在右侧栏，顶栏不放，免得跟返回键挤在一起
-                    if !embedded {
+                    // 账号管理从资料卡的账户名称进；右上角是设置
+                    if !embedded, let openSettings {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("账号", systemImage: "person.2.circle") { showAccounts = true }
-                                .accessibilityIdentifier("douyin.mine.accounts.toolbar")
+                            Button("设置", systemImage: "gearshape", action: openSettings)
+                                .accessibilityIdentifier("douyin.mine.settings")
                         }
                     }
                 }
@@ -3510,6 +3515,7 @@ struct DYFollowFeed: View {
     @State private var resume: [String: Double] = [:]
     @State private var likedState: [String: Bool] = [:]
     @State private var collected: Set<String> = []
+    @State private var watch = DYWatchReporter()
 
     private func isLiked(_ item: DYAweme) -> Bool {
         if let local = likedState[item.id] { return local }
@@ -3617,6 +3623,7 @@ struct DYFollowFeed: View {
             if new == nil, let old, m.items.contains(where: { $0.id == old }) { currentID.wrappedValue = old; return }
             guard let i = m.items.firstIndex(where: { $0.id == new }) else { return }
             preloader.update(m.items, current: i)
+            if active { watch.play(m.items[i], previous: m.items.first { $0.id == old }, bridge: bridge) }
             // 跟推荐流一样更新本地缓存的聚焦：后面几条按设置整条/开头预下，
             // 关注流以前漏了这一步，划到下一条只能现下，所以比推荐流卡。
             let current = m.items[i]
@@ -3647,7 +3654,10 @@ struct DYFollowFeed: View {
             currentID.wrappedValue = id
         }
         // 关注页只放关注作品。关注主播开播统一走直播页的「我的关注」。
-        .onChange(of: active) { _, a in if !a, sharedPreloader == nil { ownedPreloader.clear() } }
+        .onChange(of: active) { _, a in
+            if a { watch.play(m.items.first { $0.id == currentID.wrappedValue }, bridge: bridge) } else { watch.stop() }
+            if !a, sharedPreloader == nil { ownedPreloader.clear() }
+        }
         .onReceive(DYLikeSyncCenter.shared.$lastChange) { change in
             if let change {
                 likedState[change.id] = change.liked
@@ -3658,7 +3668,10 @@ struct DYFollowFeed: View {
                 likedState.removeAll()
             }
         }
-        .onDisappear { if sharedPreloader == nil { ownedPreloader.clear() } }
+        .onDisappear {
+            watch.stop()
+            if sharedPreloader == nil { ownedPreloader.clear() }
+        }
     }
 
     /// 重拉关注第一页：旧列表先留着，拉到了再替换；失败的提示由模型自己留存。

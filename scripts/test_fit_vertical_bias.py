@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit 画面在竖屏直板机上偏上摆放；铺满、横屏窗口、Duo 不偏移。"""
+"""Fit 画面在竖屏直板机上放屏幕正中；铺满、横屏窗口、Duo 也不偏移。"""
 from pathlib import Path
 import re, os, subprocess
 root = Path(__file__).resolve().parents[1]
@@ -10,9 +10,9 @@ code = 'import Foundation\nimport CoreGraphics\nenum M {\n' + ratio + '\n' + f +
 let phone = CGSize(width: 440, height: 956)
 let wide = CGSize(width: 440, height: 440 * 9 / 16)
 let b = M.fitVerticalBias(viewport: phone, fitted: wide, isDuo: false)
-precondition(b < 0, "横屏视频应偏上")
-let top = (phone.height - wide.height) / 2 + b
-precondition(top < (phone.height - wide.height) / 2 && top > 0)
+precondition(abs(b) < 0.001, "横屏视频应在正中")
+let tall = CGSize(width: 440, height: 440 * 4 / 3)
+precondition(abs(M.fitVerticalBias(viewport: phone, fitted: tall, isDuo: false)) < 0.001, "3:4 视频应在正中")
 precondition(M.fitVerticalBias(viewport: phone, fitted: phone, isDuo: false) == 0)
 precondition(M.fitVerticalBias(viewport: phone, fitted: wide, isDuo: true) == 0)
 precondition(M.fitVerticalBias(viewport: CGSize(width: 900, height: 440), fitted: CGSize(width: 782, height: 440), isDuo: false) == 0)

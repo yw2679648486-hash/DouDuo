@@ -39,7 +39,7 @@ enum DYConceptMetrics {
     static let navTint: Double = 0.45
     /// 设置「按钮胶囊」：关掉时右侧按钮列只留图标，不画玻璃胶囊底（导航胶囊不受影响）
     static let railGlassKey = "douyin_concept_rail_glass_v1"
-    /// 设置「胶囊靠左」：概念模式的两根胶囊从右缘换到左缘（默认靠右）
+    /// 「胶囊靠左」已删除：没有入口能打开，启动时清掉旧值（DDChromeMode.enforceClassic）
     static let capsuleLeftKey = "douyin_concept_capsule_left_v1"
     /// 简介文字、进度条给右侧这一列让出的宽度
     static var trailingReserve: CGFloat { width + edge + 8 }
@@ -80,7 +80,6 @@ enum DYConceptNavSlots {
         Option(id: "douyin.concept.follow", title: "关注", icon: "person.2"),
         Option(id: "douyin.concept.search", title: "搜索", icon: "magnifyingglass"),
         Option(id: "douyin.concept.immersive", title: "沉浸", icon: "arrow.up.left.and.arrow.down.right"),
-        Option(id: "douyin.concept.capsuleLeft", title: "胶囊靠左", icon: "arrow.left.arrow.right"),
         Option(id: DYVideoFit.moreIdentifier, title: "铺满", icon: "rectangle.expand.vertical"),
         Option(id: "douyin.quick.muted", title: "静音", icon: "speaker.wave.2"),
         Option(id: "douyin.quick.bgplay", title: "听书", icon: "headphones"),

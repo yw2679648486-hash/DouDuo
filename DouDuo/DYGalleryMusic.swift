@@ -41,6 +41,8 @@ final class DYGalleryAudio: ObservableObject {
             teardown()
             currentURL = url
             userPaused = false
+        } else if active, !wantsPlay, userPaused, !DYPauseMemory.on {
+            userPaused = false   // 划走再回来，没开「记住暂停状态」就接着放
         }
         wantsPlay = active && url != nil
         guard let url else { return }

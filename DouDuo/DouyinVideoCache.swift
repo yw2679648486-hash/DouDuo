@@ -557,6 +557,14 @@ actor DYVideoCache {
         if changed { save() }
     }
 
+    /// 换了抖音账号：上个账号攒下的「待看」全部记成已看，下次启动不会再从里面秒开。
+    /// 文件不在这里删，正在播的那条还可能用着；启动时 purgeWatched 统一清。
+    func retirePending() {
+        guard entries.contains(where: { !$0.watched }) else { return }
+        for i in entries.indices { entries[i].watched = true }
+        save()
+    }
+
     private func stopAutomaticWork() async {
         let pendingJob = job
         let pendingCompletion = longCompletion

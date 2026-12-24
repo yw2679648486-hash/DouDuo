@@ -69,19 +69,14 @@ class TikTokConceptMode(unittest.TestCase):
 
     def test_settings_groups(self):
         settings = (ROOT / 'DouDuo' / 'DYSettingsScreen.swift').read_text()
-        group = settings.split('if DDChromeMode.isConceptRail(chromeMode) {', 1)[1].split('header: { Text("胶囊") }')[0]
-        self.assertIn('settings.navTint', group)
-        self.assertIn('settings.navSlots', group)
-        duo = group.split('if DYDuoMetrics.isDuoHardware, !capsuleLeft {')[1]
-        for key in ('settings.duoAlignInner', 'settings.duoAlignOuter'):
-            self.assertIn(key, duo)
+        for gone in ('settings.navTint', 'settings.navSlots', 'settings.duoAlignInner', 'settings.duoAlignOuter', 'settings.chrome'):
+            self.assertNotIn(gone, settings, "只留经典界面，概念版的设置不再出现")
         self.assertLess(settings.index('douyin.danmaku.opacity'), settings.index('settings.danmakuEntry'))
         self.assertIn('header: { Text("弹幕") }', settings)
 
     def test_nav_tint_setting(self):
         tint = (ROOT / "DouDuo" / "DYNavTint.swift").read_text()
         chrome = (ROOT / "DouDuo" / "DYConceptChrome.swift").read_text()
-        settings = (ROOT / "DouDuo" / "DYSettingsScreen.swift").read_text()
         for case in ("black", "clear", "rainbow", "white", "red", "blue", "custom"):
             self.assertIn(case, tint)
         self.assertIn("ColorPicker(", tint)
@@ -91,13 +86,10 @@ class TikTokConceptMode(unittest.TestCase):
         self.assertIn("if outline { Capsule().strokeBorder(", tint)
         self.assertIn(".modifier(DYNavTintGlass())", chrome)
         self.assertNotIn(".glassEffect(.regular.tint(Color.black.opacity(DYConceptMetrics.navTint)), in: .capsule)", chrome)
-        self.assertIn("DYNavTintScreen()", settings)
-        self.assertIn('"settings.navTint"', settings)
 
-    def test_settings_nav_slots_for_both(self):
-        i = SETTINGS.index("DYConceptNavSlotsScreen()")
-        self.assertLess(SETTINGS.index("if DDChromeMode.isConceptRail(chromeMode) {"), i)
-        self.assertLess(i, SETTINGS.index('header: { Text("胶囊") }'))
+    def test_settings_have_no_mode_picker(self):
+        self.assertNotIn("DDChromeMode", SETTINGS)
+        self.assertNotIn("DYConceptNavSlotsScreen()", SETTINGS)
 
 
 if __name__ == "__main__":

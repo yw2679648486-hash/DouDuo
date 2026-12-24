@@ -988,9 +988,10 @@ struct PlayerPage: View {
             }
             if !active { lockedBoost = false; rateOverride = nil; videoScale = DYVideoFit.releasedScale }   // 滑走就解锁：只锁「当前这条」
             if active { bindRemote() }
-            // Returning from a search result is not a request to play a video
-            // the user paused before opening search.
-            if active && (userPaused || !canControlPlayback) { return }
+            // 划走再回来：开着「记住暂停状态」才保持暂停，关着（默认）就接着播
+            let forgetsPause = active && userPaused && !DYPauseMemory.on
+            if forgetsPause { userPaused = false }
+            if active && ((userPaused && !forgetsPause) || !canControlPlayback) { return }
             if let v = vlc {
                 if active {
                     v.mediaPlayer.audio?.isMuted = outMuted
@@ -2804,6 +2805,13 @@ extension AVPlayer {
             }
         }
     }
+}
+
+/// 设置「记住暂停状态」：暂停过的视频划走再回来是否仍停着。默认关，和官方一样重新开始播放。
+/// 只管视频之间切换；锁屏、切到别的 App 再回来时，眼前这条自己按的暂停始终保留（见 DYResumePolicy）。
+enum DYPauseMemory {
+    static let key = "douyin_remember_pause_v1"
+    static var on: Bool { UserDefaults.standard.bool(forKey: key) }
 }
 
 /// 回到前台的续播规则：只有「被后台/失焦打断」才自动续播。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""沉浸模式灵动岛彩虹进度圈：直板机套灵动岛、Duo 外屏套前摄；刘海屏不画；设置里能关。不联网、不编译。"""
+"""沉浸模式灵动岛彩虹进度圈：直板机套灵动岛、Duo 外屏套前摄；刘海屏不画；经典界面不用它，设置里没有开关。不联网、不编译。"""
 from pathlib import Path
 import sys
 R = Path(__file__).resolve().parents[1] / "DouDuo"
@@ -22,6 +22,6 @@ check("guard islandRing, immersiveOn, !overlayOpen" in feed and "if showsIslandR
 check("return DYImmersiveState.shared.on || (chromeMode.isConceptRail && hidesConceptNavForLandscape)" in feed, "沉浸模式，或概念模式横屏收起导航胶囊时画")
 check("progressOnRail || DYImmersiveState.shared.on" in player, "沉浸模式下任何界面都推送进度")
 check("!currentIsLiveCard else { return false }" in feed and "?.live != nil" in feed, "推荐里刷到直播卡时收起")
-check('Toggle("灵动岛进度圈", isOn: $islandRing)' in settings, "设置里能关")
+check("灵动岛进度圈" not in settings, "只剩经典界面，用不到进度圈，设置里不放无效开关")
 check(".allowsHitTesting(false)" in ring, "不挡手势")
 sys.exit(1 if fails else 0)

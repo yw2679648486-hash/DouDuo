@@ -715,6 +715,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private var refreshIndex = 1
+    /// 换了账号：刷新序号从头计，和网页重新打开首页一样，不拿上个账号的序号去请求
+    func restartFeedPaging() { refreshIndex = 1 }
     /// 首次安装时间要固定：以前每次请求都用「现在-15分钟」，服务端会当成刚装的新设备，推荐偏冷启动内容
     static let installTime: Int = {
         let k = "douyin_install_time_v1"
@@ -2943,7 +2945,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     /// 概念简洁「更多」对话框：关注 / 搜索 / 沉浸，再接铺满、静音、听书、连播和设置
     private var conceptRailMoreItems: [DYConceptMoreItem] {
-        var out: [DYConceptMoreItem] = [
+        let out: [DYConceptMoreItem] = [
             DYConceptMoreItem(id: "douyin.concept.follow", title: "关注", icon: tab == .follow ? "person.2.fill" : "person.2") {
                 tapChannel(.follow, switchTab: selectTab)
             },
@@ -2971,10 +2973,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             },
             DYConceptMoreItem(id: "douyin.settings", title: "设置", icon: "gearshape") { showSettings = true },
         ]
-        // 「更多」里直接两格胶囊换边
-        out.insert(DYConceptMoreItem(id: "douyin.concept.capsuleLeft", title: "胶囊靠左",
-                                     icon: "arrow.left.arrow.right",
-                                     isOn: capsuleLeftSetting, closes: false) { capsuleLeftSetting.toggle() }, at: 3)
         return out
     }
     /// 概念简洁「更多」里的倍速：点一下换一档（1 → 1.25 → 1.5 → 2 → 0.75 → 1），弹提示
@@ -3375,7 +3373,8 @@ struct DDClassicTopInset: ViewModifier {
     }
 }
 
-/// 界面模式（更多 → 界面模式）：
+/// 界面模式。抖音lite 只用「经典」（duoClassic），设置里不再给选项，启动时强制写回（见 enforceClassic）。
+/// 其余几种的代码只作低系统回退：经典要 iOS 27.1，更低的系统仍走 classic 那一套。
 /// - classic 默认：顶部「关注/推荐/直播」文字页签 + 原有右侧按钮栏
 /// - rail 简洁：页签收进右侧功能栏的圆形模块入口，搜索进该入口的菜单
 /// - minimal 极简：同简洁，并且隐藏作者和标题
@@ -3400,48 +3399,27 @@ enum DDChromeMode: String, CaseIterable, Identifiable {
     static func isConceptRail(_ raw: String) -> Bool { DDChromeMode(rawValue: raw)?.isConceptRail ?? false }
     /// TikTok 概念版：点赞 / 评论 / 收藏 / 转发横排在作者文案下面，右侧不再有按钮列（反馈里要的 TikTok 布局）
     var bottomActions: Bool { self == .conceptTikTok }
-    /// 设置里能选的模式：旧「概念」（走经典那套）已下线，只留原「概念简洁」并改名叫「概念」
-    static var availableCases: [Self] {
-        if #available(iOS 27.1, *) { return allCases.filter { $0 != .concept } }
-        return [.classic, .rail, .minimal]
-    }
     var hidesInfo: Bool { self == .minimal }
-    /// 之前选了旧「概念」的用户：启动时改成现在的「概念」（原概念简洁）
-    static func migrateRetiredModes(_ defaults: UserDefaults = .standard) {
-        guard defaults.string(forKey: key) == concept.rawValue else { return }
-        defaults.set(conceptRail.rawValue, forKey: key)
+    /// 唯一在用的界面：经典。系统低于 27.1 没有经典所需的接口，回退到 classic。
+    static var current: Self {
+        if #available(iOS 27.1, *) { return .duoClassic }
+        return .classic
+    }
+    /// 启动时把存着的界面模式写成经典，并清掉已删除的「胶囊靠左」。
+    static func enforceClassic(_ defaults: UserDefaults = .standard) {
+        defaults.set(current.rawValue, forKey: key)
+        defaults.removeObject(forKey: DYConceptMetrics.capsuleLeftKey)
     }
 }
 
-/// 3.0 起的新默认：界面「概念」+ 黑边「封面模糊」。新装和从旧版升级上来的都只切一次，
-/// 之后在设置里改回别的就不再动；切过的在首页提示一句可以在设置里换。
+/// 新装和升级上来的都把黑边填充切成「封面模糊」一次，之后在设置里改回别的就不再动。
 enum DDNewDefaults {
     static let appliedKey = "douduo_defaults_2_4_0_applied"
-    static let noticeKey = "douduo_defaults_2_4_0_notice"
-    static let notice = "已换成「概念」界面和封面模糊黑边 · 可在设置 → 界面里切换"
 
     static func apply(_ d: UserDefaults = .standard) {
         guard !d.bool(forKey: appliedKey) else { return }
         d.set(true, forKey: appliedKey)
-        var changed = false
-        // 概念模式要 iOS 27.1（液态玻璃）；更低的系统设置里本来就选不到，保持原样
-        if DDChromeMode.availableCases.contains(.conceptRail), d.string(forKey: DDChromeMode.key) != DDChromeMode.conceptRail.rawValue {
-            d.set(DDChromeMode.conceptRail.rawValue, forKey: DDChromeMode.key)
-            changed = true
-        }
-        if d.object(forKey: DYLetterboxFill.key) as? Bool != true {
-            d.set(true, forKey: DYLetterboxFill.key)
-            changed = true
-        }
-        if changed { d.set(true, forKey: noticeKey) }
-    }
-
-    /// 首页出来后提示一次（晚一点，免得跟「已静音播放」挤在一起）
-    @MainActor static func announce(_ feed: DYFeedModel) {
-        let d = UserDefaults.standard
-        guard d.bool(forKey: noticeKey) else { return }
-        d.removeObject(forKey: noticeKey)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { feed.showToast(notice) }
+        d.set(true, forKey: DYLetterboxFill.key)
     }
 }
 
@@ -3489,8 +3467,8 @@ struct DYClassicChannelDrag: Equatable {
     var neighbor: DYTab?
     var authorEdge: Bool
 
-    /// 只给经典模式用。枚举本身仍是关注、推荐、直播，避免改到简洁和极简。
-    static let order: [DYTab] = [.follow, .live, .recommend]
+    /// 上栏从左到右的顺序，左右滑切频道也按它走。只给经典模式用，枚举本身的顺序不动。
+    static let order: [DYTab] = [.live, .follow, .recommend]
 
     static func update(tab: DYTab, translation: CGFloat, width: CGFloat, order: [DYTab] = DYClassicChannelDrag.order) -> DYClassicChannelDrag {
         let width = max(width, 1)
@@ -3636,7 +3614,7 @@ struct DouyinFeedScreen: View {
         .background(alignment: .topLeading) {
             DYDMMonitorHost()
         }
-        .task { DYLaunchMute.announce(shared.feed); DDNewDefaults.announce(shared.feed) }
+        .task { DYLaunchMute.announce(shared.feed) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             DYLaunchMute.announce(shared.feed)
         }
@@ -3762,6 +3740,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
     @State private var channelAuthorEdge = false
     @State private var channelWidth: CGFloat = 0
     @State private var channelSettling = false
+    @Namespace private var channelPill
     @State private var playbackSuspended = false
     /// 启动时就停在非首页：外层暂停只记一次，避免每次 scene 变化都加一层「被遮住」
     @State private var restoredTabPauseApplied = false
@@ -3939,7 +3918,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                         .environment(\.duoInlineVideoNavigation, sidePanelOpen || hidesCommentStatus)
                         .environment(\.duoVisibleVideo, $visibleVideo)
                         .environment(\.duoCleanScreen, cleanScreen)
-                        .environment(\.dyClassicBottomBar, conceptMode || hidesVideoChrome || cleanScreen ? 0 : DYClassicBottomBarHeight)
+                        .environment(\.dyClassicBottomBar, conceptMode || hidesVideoChrome || cleanScreen ? 0 : DYFloatingBar.top)
                         .environment(\.dyConceptChrome, conceptMode)
                         // Non-folding devices use the custom header. An empty native
                         // navigation bar would intercept its taps and cover Search.
@@ -4155,7 +4134,9 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
     private func channelOffset(_ channel: DYTab, width: CGFloat) -> CGFloat {
         let tabs = DYClassicChannelDrag.order
         guard let settled = tabs.firstIndex(of: tab), let index = tabs.firstIndex(of: channel) else { return 0 }
-        return channelFraction * width + CGFloat(index - settled) * width
+        // 画面上只有当前频道和目标频道两页：隔着一个频道跳（直播 ⇄ 推荐）时也按相邻摆，不然滑过去是空白
+        let step = max(-1, min(1, index - settled))
+        return channelFraction * width + CGFloat(step) * width
     }
 
     private func applyChannelDrag(translation: CGFloat, width: CGFloat) {
@@ -4300,10 +4281,6 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                         pane: CGRect(x: 0, y: 0, width: header.size.width, height: 96)) : 0)))
                 // The adjacent pane owns the horizontal status bar in landscape.
                 .padding(.top, anchorsHeaderToWindow ? 8 : headerTopInset)
-                .background {
-                    LinearGradient(colors: [.black.opacity(0.42), .clear], startPoint: .top, endPoint: .bottom)
-                        .ignoresSafeArea(edges: .top).allowsHitTesting(false)
-                }
                 .offset(y: anchorsHeaderToWindow ? -header.frame(in: .global).minY : 0)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("douyin.feed.header")
@@ -4353,10 +4330,12 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             openSearch()
         } label: {
             Image(systemName: "magnifyingglass")
-                .font(.title2)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .font(.system(size: 19, weight: .semibold))
+                .frame(width: DYFloatingBar.headerHeight, height: DYFloatingBar.headerHeight)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("搜索")
         .accessibilityIdentifier("douyin.search")
         .accessibilityValue(showSearch ? "已打开" : "未打开")
@@ -4365,30 +4344,52 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         .accessibilityHidden(showSearch && searchIsSplit)
     }
 
-    /// 保留原版频道切换；两侧操作及安全区由系统导航栏管理。
+    /// 高亮的频道：点按 / 拖过一半就先移过去，不等画面停稳。
+    private var highlightedChannel: DYTab {
+        abs(channelFraction) > 0.5 ? (channelNeighbor ?? tab) : tab
+    }
+
+    /// 上栏悬浮在画面上：直播 / 关注 / 推荐一条居中的玻璃胶囊，搜索单独一颗放右侧。
     private var topBar: some View {
-        HStack(spacing: 0) {
-            ForEach(DYClassicChannelDrag.order, id: \.self) { channel in
-                Button { tapChannel(channel) } label: {
-                    VStack(spacing: 3) {
-                        Text(channel.title).font(.headline.weight(tab == channel ? .bold : .medium))
-                            .foregroundStyle(.white.opacity(tab == channel ? 1 : 0.62))
-                        Capsule().fill(.white).frame(width: 16, height: 3)
-                            .opacity(tab == channel ? 1 : 0)
+        HStack(spacing: 8) {
+            // 左边留出和搜索键一样宽的位置，胶囊才在屏幕正中
+            Color.clear.frame(width: DYFloatingBar.headerHeight, height: 1).allowsHitTesting(false)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                ForEach(DYClassicChannelDrag.order, id: \.self) { channel in
+                    let on = highlightedChannel == channel
+                    Button { tapChannel(channel) } label: {
+                        Text(channel.title)
+                            .font(.system(size: 16, weight: on ? .bold : .medium))
+                            .foregroundStyle(.white.opacity(on ? 1 : 0.72))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: 68, maxHeight: .infinity)
+                            .background {
+                                if on {
+                                    Capsule().fill(.white.opacity(0.2))
+                                        .matchedGeometryEffect(id: "channel", in: channelPill)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .accessibilityIdentifier("douyin.channel.\(channel == .follow ? "follow" : channel == .recommend ? "recommend" : "live")")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                    .accessibilityIdentifier("douyin.channel.\(channel == .follow ? "follow" : channel == .recommend ? "recommend" : "live")")
+                    .buttonStyle(.plain)
+                    .accessibilityValue(channel == .recommend && refreshing ? "正在刷新" : tab == channel ? "已选择" : "")
+                    .accessibilityHint(channel == .recommend && tab == .recommend ? "再次点击刷新推荐" : "切换频道")
                 }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
-                .accessibilityValue(channel == .recommend && refreshing ? "正在刷新" : tab == channel ? "已选择" : "")
-                .accessibilityHint(channel == .recommend && tab == .recommend ? "再次点击刷新推荐" : "切换频道")
             }
-            headerSearch.frame(maxWidth: .infinity)
+            .padding(4)
+            .frame(height: DYFloatingBar.headerHeight)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .animation(.snappy(duration: 0.25), value: highlightedChannel)
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            headerSearch
         }
         .frame(maxWidth: .infinity)
+        // 盖在视频上：不跟 App 的亮色外观走，玻璃保持暗色
+        .environment(\.colorScheme, .dark)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("douduo.feed")) } action: { topChrome = $0 }
-        .themeShadow(.mediaLabel)
     }
 
     @ViewBuilder
@@ -5163,14 +5164,13 @@ struct DYClassicVideoPage: View {
     @Environment(\.dyClassicBottomBar) private var bottomBar
     @Environment(\.duoInlineVideoNavigation) private var inlineNavigation
     @Environment(\.dyConceptChrome) private var conceptChrome
-    @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
+    /// 右侧按钮：哪些不显示、各自的不透明度（设置 → 右侧按钮）
+    @AppStorage(DYRailStyle.key) private var railStyle = DYRailStyle()
     @AppStorage(DYDuoStatusPrefs.alignOuterKey) private var alignOuter = false
     @AppStorage(DYDuoStatusPrefs.alignInnerKey) private var alignInner = true
     private var alignsToStatusColumn: Bool {
-        !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
+        DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
     }
-    /// 设置「胶囊靠左」：右边的互动胶囊换到左缘，文案跟着右移
-    private var capsuleOnLeft: Bool { capsuleLeftSetting }
     @Environment(\.dyStacksLandscapeComments) private var stacksLandscapeComments
     @Environment(\.dyHingeClosed) private var hingeClosed
     @Environment(\.displayScale) private var displayScale
@@ -5216,11 +5216,6 @@ struct DYClassicVideoPage: View {
         // complete system bottom inset when tabs become horizontal in portrait.
         let bottom = bottomBar > 0 ? 0 : verticalBarEdge == nil && !inlineNavigation ? min(insets.bottom, 24) : 0
         if bottomBar > 0 { return EdgeInsets(top: 0, leading: max(insets.leading, left), bottom: 0, trailing: 0) }
-        // 胶囊靠左：给胶囊让位的宽度换到左边，右边只留系统状态列
-        if capsuleOnLeft {
-            return EdgeInsets(top: 0, leading: max(max(insets.leading, left), railWidth + chromeSidePadding),
-                              bottom: bottom, trailing: inlineNavigation ? 0 : systemColumnInset)
-        }
         return EdgeInsets(top: 0, leading: max(insets.leading, left),
                           bottom: bottom, trailing: inlineNavigation ? 0 : max(systemColumnInset, railWidth + chromeSidePadding))
     }
@@ -5383,7 +5378,7 @@ struct DYClassicVideoPage: View {
                     .padding(.bottom, DYDuoMetrics.mediaBottomPadding(mediaBottomInset) + (item.images.isEmpty ? 16 * ui : 16) + (bottomBar > 0 ? 14 : 0))
             }
         }
-        .overlay(alignment: capsuleOnLeft ? .leading : .trailing) {
+        .overlay(alignment: .trailing) {
             if conceptChrome {
                 if !cleanScreen && !inlineCommentVisible && !inlineNavigation {
                     GeometryReader { viewport in
@@ -5403,18 +5398,16 @@ struct DYClassicVideoPage: View {
                     }
                 }
             } else if !cleanScreen && !inlineCommentVisible && !inlineNavigation && (!systemBars || verticalBarEdge == nil || bottomBar > 0) {
-                let rail = actionCapsule(fg)
-                    .modifier(DYRailReservedNudge(railEdge: capsuleOnLeft ? .leading : nil))
-                    .padding(capsuleOnLeft ? .leading : .trailing,
-                             capsuleOnLeft ? chromeSidePadding : actionRailTrailingPadding)
+                let rail = actionRail(fg)
+                    .modifier(DYRailReservedNudge())
+                    .padding(.trailing, actionRailTrailingPadding)
                 if lowersActionRail {
                     GeometryReader { viewport in
                         let viewportBottom = viewport.frame(in: .global).maxY
                         let windowBottom = videoWindow?.bounds.maxY ?? viewportBottom
                         // Keep the rail beside the description and clear of the home dock.
-                        let bottomPadding = max(0, viewportBottom - windowBottom + 96) + bottomBar
-                        rail.frame(maxWidth: .infinity, maxHeight: .infinity,
-                                   alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
+                        let bottomPadding = max(0, viewportBottom - windowBottom + 96) + max(0, bottomBar - 22)
+                        rail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                             .padding(.bottom, bottomPadding)
                     }
                 } else {
@@ -5425,7 +5418,7 @@ struct DYClassicVideoPage: View {
         .preference(key: DYActiveVideoActionsKey.self,
                     value: systemBars && isCurrent && !inlineNavigation ? toolbarActions(fg) : nil)
         .preference(key: DYTouchpadActionsKey.self,
-                    value: isCurrent && !inlineNavigation ? DYTouchpadActions(id: item.id, view: AnyView(actions(fg).padding(.vertical, 8).ddMediaGlassCapsule())) : nil)
+                    value: isCurrent && !inlineNavigation ? DYTouchpadActions(id: item.id, view: AnyView(actions(fg).padding(.vertical, 8).themeShadow(.mediaLabel))) : nil)
         .overlay(alignment: .bottom) {
             if dm.showInput { DYDanmakuBar(model: dm, focused: $danmakuFocused, onSend: sendDanmaku).padding(.bottom, max(insets.bottom, 0) + 4) }
         }
@@ -5557,25 +5550,22 @@ struct DYClassicVideoPage: View {
         } catch { onToast?("关注失败：" + error.localizedDescription) }
     }
 
-    private func actionCapsule(_ foreground: Color) -> some View {
+    /// 右侧按钮列：没有玻璃底，只有头像和图标，靠阴影压轮廓。
+    private func actionRail(_ foreground: Color) -> some View {
         actions(foreground)
             .padding(.vertical, 8)
-            .frame(width: DYRailCapsule.width)
-            .ddMediaGlassCapsule()
+            .themeShadow(.mediaLabel)
             .frame(width: DYRailCapsule.columnWidth)
             .modifier(DYHoldBoostArea(control: item.images.isEmpty ? boost : nil))
     }
 
     private func toolbarActions(_ fg: Color) -> DYVideoToolbarActions {
-        DYVideoToolbarActions(
+        func button(_ b: DYRailStyle.Button) -> AnyView? { railStyle.shows(b) ? AnyView(railButton(b, fg)) : nil }
+        return DYVideoToolbarActions(
             avatarImage: authorImage, authorName: item.author.name,
             onAuthor: guardedAuthor, follow: followBadge,
-            like: AnyView(railItem(liked ? "heart.fill" : "heart", DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
-                                  tint: liked ? theme.status.danger.color(for: scheme) : fg, "douyin.like", onLike)),
-            comments: AnyView(railItem("ellipsis.bubble", DYFormat.count(item.stats.comment), tint: fg, "douyin.comments", onComments)),
-            collect: AnyView(railItem(collected ? "star.fill" : "star", DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
-                                     tint: collected ? theme.status.warning.color(for: scheme) : fg, "douyin.collect", onCollect)),
-            share: AnyView(railItem("arrowshape.turn.up.right", DYFormat.count(item.stats.share), tint: fg, "douyin.share") { showShare = true }),
+            showsAuthor: railStyle.shows(.author), authorOpacity: railStyle.opacity(.author),
+            like: button(.like), comments: button(.comments), collect: button(.collect), share: button(.share),
             boost: item.images.isEmpty ? boost : nil
         )
     }
@@ -5598,17 +5588,32 @@ struct DYClassicVideoPage: View {
     /// tab selector; standalone work players retain their per-page controls.
     private func actions(_ fg: Color) -> some View {
         VStack(spacing: theme.media.actionItemSpacing) {
-            authorButton
-            railItem(liked ? "heart.fill" : "heart", DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
-                     tint: liked ? theme.status.danger.color(for: scheme) : fg, "douyin.like", onLike)
-            railItem("ellipsis.bubble", DYFormat.count(item.stats.comment), tint: fg, "douyin.comments", onComments)
-            railItem(collected ? "star.fill" : "star", DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
-                     tint: collected ? theme.status.warning.color(for: scheme) : fg, "douyin.collect", onCollect)
-            railItem("arrowshape.turn.up.right", DYFormat.count(item.stats.share), tint: fg, "douyin.share") { showShare = true }
+            ForEach(DYRailStyle.Button.allCases.filter { railStyle.shows($0) }) { railButton($0, fg) }
         }
         .foregroundStyle(fg)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.video.actions")
+    }
+
+    @ViewBuilder
+    private func railButton(_ b: DYRailStyle.Button, _ fg: Color) -> some View {
+        Group {
+            switch b {
+            case .author:
+                authorButton
+            case .like:
+                railItem(b, DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
+                         tint: liked ? theme.status.danger.color(for: scheme) : fg, onLike)
+            case .comments:
+                railItem(b, DYFormat.count(item.stats.comment), tint: fg, onComments)
+            case .collect:
+                railItem(b, DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
+                         tint: collected ? theme.status.warning.color(for: scheme) : fg, onCollect)
+            case .share:
+                railItem(b, DYFormat.count(item.stats.share), tint: fg) { showShare = true }
+            }
+        }
+        .opacity(railStyle.opacity(b))
     }
 
     /// 概念模式按钮列：博主头像 + 实心图标（无底板），列中心对齐屏幕中心。尺寸由 layout 给（矮屏自动收）。
@@ -5683,10 +5688,12 @@ struct DYClassicVideoPage: View {
     /// 长按加速后松手不进作者页。
     private func guardedAuthor() { if !boost.blocksTap { onAuthor() } }
 
-    private func railItem(_ icon: String, _ text: String, tint: Color, _ id: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: { if !boost.blocksTap { act() } }) {
+    /// 实心图标：没有玻璃底衬着，线框图标在亮画面上看不清
+    private func railItem(_ b: DYRailStyle.Button, _ count: String, tint: Color, _ act: @escaping () -> Void) -> some View {
+        let text = railStyle.showsCounts ? count : ""
+        return Button(action: { if !boost.blocksTap { act() } }) {
             VStack(spacing: 2) {
-                Image(systemName: icon)
+                Image(systemName: b.icon)
                     .font(.system(size: theme.media.actionGlyphSize, weight: .regular, design: .rounded))
                     .foregroundStyle(tint)
                     .frame(width: 34, height: 34)
@@ -5700,8 +5707,8 @@ struct DYClassicVideoPage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((id == "douyin.like" ? "点赞" : id == "douyin.comments" ? "评论" : id == "douyin.collect" ? "收藏" : "分享") + "，" + text)
-        .accessibilityIdentifier(id)
+        .accessibilityLabel(b.title + "，" + count)
+        .accessibilityIdentifier(b.accessibilityID)
     }
 
 }

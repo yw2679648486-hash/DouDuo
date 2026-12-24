@@ -98,13 +98,16 @@ struct DYHomeReselectionGuard: UIViewControllerRepresentable {
 struct DYSystemTabBar: ViewModifier {
     var hidden = false
     var owner: DYMainTab? = nil
+    /// 内容自己铺到了屏幕最底（外面忽略了底部安全区）：要按底栏离屏幕底边的整段高度让位
+    var fillsBottomSafeArea = false
     @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 27.1, *), DDChromeMode.isClassic(mode) {
             content.toolbarVisibility(.hidden, for: .tabBar)
                 .toolbarVerticalBehavior(.disabled)
                 .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
-                .safeAreaPadding(.bottom, hidden || owner == nil || owner == .home && DDChromeMode.isConcept(mode) ? 0 : DYClassicBottomBarHeight)
+                .safeAreaPadding(.bottom, hidden || owner == nil || owner == .home && DDChromeMode.isConcept(mode) ? 0
+                    : fillsBottomSafeArea ? DYFloatingBar.top + 8 : DYFloatingBar.reserve)
                 .onChange(of: hidden, initial: true) { _, h in
                     if let owner { DYClassicBarState.shared.set(owner, hidden: h) }
                 }
@@ -122,7 +125,18 @@ final class DYClassicBarState {
     }
 }
 
-let DYClassicBottomBarHeight: CGFloat = 50
+/// 经典模式悬浮上栏 / 下栏的尺寸
+enum DYFloatingBar {
+    static let height: CGFloat = 52
+    /// 底栏离屏幕物理底边的距离（让开系统的横条）
+    static let bottomGap: CGFloat = 20
+    /// 底栏上沿离屏幕物理底边的距离
+    static var top: CGFloat { height + bottomGap }
+    /// 页面内容在底部安全区之上再让出的高度
+    static let reserve: CGFloat = 50
+    static let maxWidth: CGFloat = 420
+    static let headerHeight: CGFloat = 44
+}
 
 @MainActor @Observable
 final class DYPlaybackVisibility {
@@ -185,9 +199,10 @@ struct DYHiddenWhilePlaying: ViewModifier {
     }
 }
 
+/// 悬浮在页面上的玻璃底栏：首页 / 更多 / 隐藏界面 / 消息 / 我。
+/// 隐藏界面（沉浸）时整条收起，只剩一颗退出键，播放中跟着淡出。
 @available(iOS 27.1, *)
 struct DYClassicBottomBar: View {
-    static var height: CGFloat { DYClassicBottomBarHeight }
     let tab: DYMainTab
     let unread: Int
     let immersive: Bool
@@ -197,56 +212,63 @@ struct DYClassicBottomBar: View {
     let moreItems: () -> [DYConceptMoreItem]
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Namespace private var selection
 
     private var overVideo: Bool { tab == .home }
     private var ink: Color { overVideo ? .white : Color.primary }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if !immersive {
-                item("首页", .home)
-                DYMoreBubbleButton(items: moreItems) { label("更多", selected: false) }
-            }
-            immersiveButton
-            if !immersive {
-                item("消息", .messages, badge: unread)
-                item("我", .mine)
-            }
-        }
-        .frame(height: Self.height)
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity)
-        .ignoresSafeArea(.container, edges: .horizontal)
-        .background {
+        Group {
             if immersive {
-                Color.clear
-            } else if overVideo {
-                Color.clear
+                immersiveButton
+                    .frame(width: DYFloatingBar.height, height: DYFloatingBar.height)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .modifier(DYHiddenWhilePlaying(enabled: true))
             } else {
-                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+                HStack(spacing: 0) {
+                    item("首页", .home)
+                    DYMoreBubbleButton(items: moreItems) {
+                        label("更多", selected: false)
+                    }
+                    immersiveButton
+                    item("消息", .messages, badge: unread)
+                    item("我", .mine)
+                }
+                .padding(4)
+                .frame(maxWidth: DYFloatingBar.maxWidth)
+                .frame(height: DYFloatingBar.height)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
         }
+        // 盖在视频上时玻璃保持暗色，其他页跟 App 外观走
+        .environment(\.colorScheme, overVideo ? .dark : scheme)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity)
         .animation(.easeOut(duration: 0.2), value: immersive)
+        .animation(.snappy(duration: 0.25), value: tab)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.bottomBar")
     }
 
     private func label(_ title: String, selected: Bool) -> some View {
         Text(title)
-            .font(.system(size: 17, weight: selected ? .semibold : .regular))
-            .foregroundStyle(ink.opacity(selected ? 1 : 0.6))
-            .frame(maxWidth: .infinity, minHeight: Self.height)
+            .font(.system(size: 16, weight: selected ? .semibold : .medium))
+            .foregroundStyle(ink.opacity(selected ? 1 : 0.78))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if selected {
+                    Capsule().fill(ink.opacity(overVideo ? 0.2 : 0.1))
+                        .matchedGeometryEffect(id: "tab", in: selection)
+                }
+            }
             .contentShape(Rectangle())
-            .shadow(color: .black.opacity(overVideo ? 0.45 : 0), radius: 3, y: 1)
     }
 
     private func item(_ title: String, _ target: DYMainTab, badge: Int = 0) -> some View {
         Button { onSelect(target) } label: {
-            Text(title)
-                .font(.system(size: 17, weight: tab == target ? .semibold : .regular))
-                .foregroundStyle(ink.opacity(tab == target ? 1 : 0.6))
-                .shadow(color: .black.opacity(overVideo ? 0.45 : 0), radius: 3, y: 1)
-                .overlay(alignment: .topTrailing) {
+            label(title, selected: tab == target)
+                .overlay {
                     if badge > 0 {
                         Text(badge > 99 ? "99+" : String(badge))
                             .font(.system(size: 11, weight: .semibold))
@@ -255,11 +277,9 @@ struct DYClassicBottomBar: View {
                             .frame(minWidth: 17, minHeight: 17)
                             .background(Capsule().fill(theme.status.danger.color(for: scheme)))
                             .fixedSize()
-                            .offset(x: 12, y: -8)
+                            .offset(x: 20, y: -11)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: Self.height)
-                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("douyin.tab.\(target)")
@@ -269,14 +289,10 @@ struct DYClassicBottomBar: View {
     private var immersiveButton: some View {
         Button(action: onImmersive) {
             Image(systemName: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(ink.opacity(immersive ? 0.7 : 1))
-                .frame(width: 40, height: 28)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ink.opacity(immersive ? 0.5 : 0.95), lineWidth: 2))
-                .padding(.bottom, 14)
-                .frame(maxWidth: immersive ? nil : .infinity, minHeight: Self.height)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(ink.opacity(immersive ? 0.85 : 0.9))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .modifier(DYHiddenWhilePlaying(enabled: immersive))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(immersive ? "退出沉浸" : "沉浸模式")
@@ -299,10 +315,13 @@ struct DYVideoToolbarActions {
     let authorName: String
     let onAuthor: () -> Void
     let follow: AnyView?
-    let like: AnyView
-    let comments: AnyView
-    let collect: AnyView
-    let share: AnyView
+    /// 屏蔽了的按钮为 nil（设置 → 右侧按钮）
+    var showsAuthor = true
+    var authorOpacity: Double = 1
+    let like: AnyView?
+    let comments: AnyView?
+    let collect: AnyView?
+    let share: AnyView?
     /// 当前视频的长按加速；图集没有播放器，为 nil。
     var boost: DYBoostControl? = nil
 }
@@ -403,15 +422,18 @@ struct DYNativeVideoActions: View {
             if verticalEdge != nil, let actions, !isClean {
                 ToolbarItem(id: "video-actions-\(Int(slotHeight))-\(Int(standaloneBottomClearance))", placement: .bottomBar) {
                     VStack(spacing: 4) {
-                        DYAuthorAvatarControl(image: actions.avatarImage, name: actions.authorName,
-                                              onAuthor: actions.onAuthor, follow: actions.follow)
-                        actions.like
-                        actions.comments
-                        actions.collect
-                        actions.share
+                        if actions.showsAuthor {
+                            DYAuthorAvatarControl(image: actions.avatarImage, name: actions.authorName,
+                                                  onAuthor: actions.onAuthor, follow: actions.follow)
+                                .opacity(actions.authorOpacity)
+                        }
+                        if let like = actions.like { like }
+                        if let comments = actions.comments { comments }
+                        if let collect = actions.collect { collect }
+                        if let share = actions.share { share }
                     }
                     .padding(.vertical, 5)
-                    .glassEffect(.regular, in: .capsule)
+                    .themeShadow(.mediaLabel)
                     .environment(\.colorScheme, .dark)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("douyin.video.actions")
@@ -555,8 +577,9 @@ struct DYClassicBottomBarHost: View {
                 .offset(x: -g.safeAreaInsets.leading)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .frame(height: DYClassicBottomBarHeight)
-        .padding(.bottom, 4)
-        .ignoresSafeArea(.container, edges: .bottom)
+        .frame(height: DYFloatingBar.height)
+        .padding(.bottom, DYFloatingBar.bottomGap)
+        // 键盘弹出时底栏留在原位，不跟着顶上来
+        .ignoresSafeArea([.container, .keyboard], edges: .bottom)
     }
 }

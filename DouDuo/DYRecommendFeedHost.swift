@@ -498,6 +498,8 @@ extension DYRecommendFeedHost {
             guard !wasActive || Date().timeIntervalSince(last) >= 30 else { continue }
             last = Date()
             await refreshNoticeUnread()
+            // 顺带把账号在官方 App / 网页上的观看历史同步下来（自带 10 分钟间隔）
+            await DYWatchHistorySync.pullIfNeeded(bridge)
         }
     }
 
@@ -534,17 +536,27 @@ extension DYRecommendFeedHost {
     func reloadRecommendationsAfterLogin() {
         if !feed.offlinePlayback {
             preloader.clear()
+            feed.offlineEpoch += 1   // 换号前已经发出去的推荐请求作废，别把上个账号的内容接进来
             feed.reset()
             feed.liked.removeAll()
             feed.collected.removeAll()
+            feed.handoffCurrentID = nil
+            feed.handoffPositions = [:]
+            resume = [:]
             currentID = nil
         }
         bridge.reload()
+        bridge.restartFeedPaging()
+        Task {
+            await refreshNoticeUnread()   // 消息红点换成新账号的
+        }
         Task {
             if feed.offlinePlayback {
                 await updateOfflineFeed(DYOfflineDownloads.shared.isOffline, refresh: true)
                 return
             }
+            // 作废的那次请求还没回来时 loading 仍为真，直接拉会被挡掉：等它收尾
+            for _ in 0..<150 where feed.loading { try? await Task.sleep(for: .milliseconds(100)) }
             await feed.loadMore(bridge)
             guard !feed.offlinePlayback, currentID == nil else { return }
             currentID = feed.items.first?.id

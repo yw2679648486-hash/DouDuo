@@ -12,19 +12,14 @@ struct DYSettingsScreen: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
-    @AppStorage(DDChromeMode.key) private var chromeMode = DDChromeMode.classic.rawValue
-    @AppStorage(DYConceptMetrics.railGlassKey) private var conceptRailGlass = true
-    @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeft = false
-    @AppStorage(DYCameraCutout.key) private var islandRing = true
+    @AppStorage(DYRailStyle.key) private var railStyle = DYRailStyle()
+    @AppStorage(DYPauseMemory.key) private var remembersPause = false
     @AppStorage(DYDuoStatusPrefs.outerShowKey) private var outerStatusShown = false
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
     @AppStorage(DDFrameRateCap.key) private var cap60 = false
-    @AppStorage(DYDuoStatusPrefs.alignOuterKey) private var alignOuter = false
-    @AppStorage(DYDuoStatusPrefs.alignInnerKey) private var alignInner = true
     @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYDanmakuEntry.key) private var danmakuEntryOn = DYDanmakuEntry.defaultOn
-    @AppStorage(DYNavTint.key) private var navTint = DYNavTint.black.rawValue
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLive = true
@@ -60,71 +55,16 @@ struct DYSettingsScreen: View {
                         .frame(width: 192)
                         .accessibilityIdentifier("settings.appearance")
                     }
-                    DDSettingRow(icon: "rectangle.3.group.fill", tint: DDSettingTint.gray, title: "界面模式") {
-                        Picker("界面模式", selection: $chromeMode) {
-                            ForEach(DDChromeMode.availableCases) { m in
-                                Label(m.title, systemImage: m.symbol).tag(m.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .accessibilityIdentifier("settings.chrome")
+                    NavigationLink {
+                        DYRailStyleScreen()
+                    } label: {
+                        DDSettingRow(icon: "slider.horizontal.3", tint: DDSettingTint.gray, title: "右侧按钮",
+                                     subtitle: railStyle.summary) { EmptyView() }
                     }
-                    DDSettingRow(icon: "arrow.left.arrow.right", tint: DDSettingTint.gray, title: "胶囊靠左",
-                                 subtitle: capsuleLeft ? "按钮列和导航胶囊贴在屏幕左缘" : "按钮列和导航胶囊贴在屏幕右缘") {
-                        Toggle("胶囊靠左", isOn: $capsuleLeft).labelsHidden().tint(Color(uiColor: .systemGreen))
-                            .accessibilityIdentifier("settings.capsuleLeft")
-                    }
-                } header: { Text("界面") } footer: {
-                    if !DDChromeMode.isConceptRail(chromeMode) {
-                        Text("界面模式选「概念」或「TikTok 概念版」后，这里会出现胶囊大小、颜色和图标设置。")
-                    }
-                }
-
-                if DDChromeMode.isConceptRail(chromeMode) {
-                    Section {
-                        if chromeMode == DDChromeMode.conceptRail.rawValue {
-                            DDSettingRow(icon: "capsule.portrait", tint: DDSettingTint.gray, title: "按钮胶囊",
-                                         subtitle: conceptRailGlass ? "上方互动按钮显示玻璃背景" : "上方互动按钮只显示图标") {
-                                Toggle("按钮胶囊", isOn: $conceptRailGlass).labelsHidden().tint(Color(uiColor: .systemGreen))
-                                    .accessibilityIdentifier("settings.conceptRailGlass")
-                            }
-                        }
-                        DYCapsuleSizeRow()
-                        NavigationLink {
-                            DYNavTintScreen()
-                        } label: {
-                            DDSettingRow(icon: "paintpalette", tint: DDSettingTint.gray, title: "导航胶囊颜色",
-                                         subtitle: (DYNavTint(rawValue: navTint) ?? .black).title) { EmptyView() }
-                        }
-                        .accessibilityIdentifier("settings.navTint")
-                        NavigationLink {
-                            DYConceptNavSlotsScreen()
-                        } label: {
-                            DDSettingRow(icon: "square.grid.3x1.below.line.grid.1x2", tint: DDSettingTint.gray, title: "导航胶囊图标",
-                                         subtitle: "自定义下方导航按钮") { EmptyView() }
-                        }
-                        .accessibilityIdentifier("settings.navSlots")
-                        if DYDuoMetrics.isDuoHardware, !capsuleLeft {
-                                DDSettingRow(icon: "iphone.gen3", tint: DDSettingTint.gray, title: "外屏菜单对齐时间 / 电池",
-                                             subtitle: "外屏横放时，胶囊与状态栏对齐") {
-                                    Toggle("外屏菜单对齐时间 / 电池", isOn: $alignOuter).labelsHidden().tint(Color(uiColor: .systemGreen))
-                                        .accessibilityIdentifier("settings.duoAlignOuter")
-                                }
-                                DDSettingRow(icon: "ipad.landscape", tint: DDSettingTint.gray, title: "内屏菜单对齐时间 / 电池",
-                                             subtitle: "展开横放时，胶囊与状态栏对齐") {
-                                    Toggle("内屏菜单对齐时间 / 电池", isOn: $alignInner).labelsHidden().tint(Color(uiColor: .systemGreen))
-                                        .accessibilityIdentifier("settings.duoAlignInner")
-                                }
-                        }
-                    } header: { Text("胶囊") }
-                }
+                    .accessibilityIdentifier("settings.rail")
+                } header: { Text("界面") }
 
                 Section {
-                    DDSettingRow(icon: "circle.dashed", tint: DDSettingTint.gray, title: "灵动岛进度圈",
-                                 subtitle: "沉浸模式、概念模式横屏播放时，进度绕着灵动岛 / 前摄画一圈彩虹") {
-                        Toggle("灵动岛进度圈", isOn: $islandRing).labelsHidden().tint(Color(uiColor: .systemGreen))
-                            .accessibilityIdentifier("settings.islandRing")
-                    }
                     if DYDuoMetrics.isDuoHardware {
                         DDSettingRow(icon: "clock", tint: DDSettingTint.gray, title: "外屏显示时间 / 电池",
                                      subtitle: outerStatusShown ? "合上用外屏时，播放中也一直显示" : "合上用外屏播放时藏起来，画面更干净") {
@@ -138,7 +78,7 @@ struct DYSettingsScreen: View {
                                 .accessibilityIdentifier("settings.barImmersiveHideStatus")
                         }
                     }
-                } header: { Text("进度与状态栏") }
+                } header: { Text("状态栏") }
 
                 Section {
                     DDSettingRow(icon: "wifi", tint: DDSettingTint.blue, title: "Wi-Fi 清晰度") {
@@ -173,6 +113,11 @@ struct DYSettingsScreen: View {
                     DDSettingRow(icon: "speaker.slash.fill", tint: DDSettingTint.orange, title: "打开时默认静音", subtitle: "不打断正在放的音乐") {
                         Toggle("打开时默认静音", isOn: $launchMuted).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.launch.muted")
+                    }
+                    DDSettingRow(icon: "pause.fill", tint: DDSettingTint.orange, title: "记住暂停状态",
+                                 subtitle: remembersPause ? "暂停过的视频，划走再回来仍是暂停" : "划走再回来会自动继续播放") {
+                        Toggle("记住暂停状态", isOn: $remembersPause).labelsHidden().tint(Color(uiColor: .systemGreen))
+                            .accessibilityIdentifier("settings.rememberPause")
                     }
                     DDSettingRow(icon: "pip.enter", tint: DDSettingTint.orange, title: "离开应用时自动画中画") {
                         Toggle("离开应用时自动画中画", isOn: $autoPiP).labelsHidden().tint(Color(uiColor: .systemGreen))

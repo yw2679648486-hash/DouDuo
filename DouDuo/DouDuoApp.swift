@@ -169,7 +169,7 @@ struct DouDuoApp: App {
     init() {
         // 发热浮窗只留给调试：设置里没有开关，存过的开启状态每次启动清掉，只认启动参数 -douduo_heat_hud_v1 YES
         UserDefaults.standard.removeObject(forKey: DDHeatMonitor.key)
-        DDChromeMode.migrateRetiredModes()
+        DDChromeMode.enforceClassic()
         DDNewDefaults.apply()
         DispatchQueue.main.async { DYDebugSeed.applyIfPresent() }
         // 关于页「去关注」：在抖多自己的作者页里打开，不跳抖音官方 App

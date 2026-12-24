@@ -73,6 +73,7 @@ final class DYAccountStore: ObservableObject {
         await Self.saveExtras(uid: user.uid, cookies: cookies)
         let entry = DYSavedAccount(id: user.uid, name: user.name, avatar: user.avatar, secUid: user.secUid, savedAt: Date())
         if let i = accounts.firstIndex(where: { $0.id == user.uid }) { accounts[i] = entry } else { accounts.append(entry) }
+        if currentID != user.uid { Task { await DYVideoCache.shared.retirePending() } }
         currentID = user.uid
         persist()
         DYLiveModel.log("DDACCOUNT remember uid=…\(user.uid.suffix(4)) n=\(accounts.count) cookies=\(cookies.count)")
@@ -284,6 +285,7 @@ final class DYAccountStore: ObservableObject {
     /// 换账号时清掉跟账号绑定的本地画面缓存（消息/联系人缓存按 uid 分目录，会自己换）
     static func clearAccountCaches() {
         DYChatSnapshotCache.shared.clearAll()
+        Task { await DYVideoCache.shared.retirePending() }
         sessionDidChange()
     }
 

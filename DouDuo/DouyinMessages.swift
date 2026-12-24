@@ -834,7 +834,8 @@ struct DYMessagesScreen: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("douyin.messages.root")
                     .modifier(DYSystemTabBar(hidden: !sidebarVisible && navigation.hasDetail && !keepsSharedChatDock,
-                                             owner: onClose == nil ? .messages : nil))
+                                             owner: onClose == nil ? .messages : nil,
+                                             fillsBottomSafeArea: !keepsSharedChatDock))
                     .ignoresSafeArea(.container, edges: keepsSharedChatDock ? [.top] : [.top, .bottom])
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)

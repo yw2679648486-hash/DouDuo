@@ -78,10 +78,8 @@ class NavSlots(unittest.TestCase):
         self.assertIn("if let j = s.firstIndex(of: id), j != i { s[j] = s[i] }", CHROME)
 
     def test_settings_entry(self):
-        self.assertIn("DYConceptNavSlotsScreen()", SETTINGS)
-        i = SETTINGS.index("DYConceptNavSlotsScreen()")
-        self.assertLess(SETTINGS.index("if DDChromeMode.isConceptRail(chromeMode) {"), i)
-        self.assertLess(i, SETTINGS.index('header: { Text("胶囊") }'))
+        # 只留经典界面：导航胶囊图标用不到，设置里不再有入口
+        self.assertNotIn("DYConceptNavSlotsScreen()", SETTINGS)
 
 
 if __name__ == "__main__":
