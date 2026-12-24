@@ -38,6 +38,14 @@ jobs:
             exit 1
           fi
 
+      - name: 播放下载测试
+        run: |
+          set -euo pipefail
+          python3 scripts/test_slow_line.py & a=$!
+          python3 scripts/test_stream_revive.py & b=$!
+          python3 scripts/test_stream_plan.py & c=$!
+          wait $a; wait $b; wait $c
+
       - name: 安装 XcodeGen
         run: |
           brew install xcodegen || brew upgrade xcodegen

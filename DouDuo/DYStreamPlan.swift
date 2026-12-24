@@ -177,6 +177,29 @@ enum DYStreamPlan {
         return start..<end
     }
 
+    // MARK: 线路太慢就换
+
+    /// 看最近这么多秒的速度；首字节很快、后面几十 KB/s 的限速节点，2.5 秒就能看出来
+    static let slowWindow: Double = 2.5
+    /// 被判慢的节点这么久内尽量不用
+    static let slowHostPenalty: TimeInterval = 300
+    /// 刚换过线路、这么短时间内又判慢 = 多半是自己的网慢，换也没用
+    static let slowRepeat: TimeInterval = 20
+    /// 判定是自己的网慢之后，这么久内不再换线路
+    static let slowPause: TimeInterval = 60
+
+    /// 低于这个速度（字节/秒）算慢：码率的 1.5 倍，夹在 80–300 KB/s 之间
+    static func slowFloor(bytesPerSecond: Double?) -> Double {
+        min(300 * 1024, max(80 * 1024, (bytesPerSecond ?? 200 * 1024) * 1.5))
+    }
+
+    /// 最近 window 秒收了 received 字节、还差 remaining：值不值得断开换线路（马上下完的不换）
+    static func lineTooSlow(window: Double, received: Int64, remaining: Int64, bytesPerSecond: Double?) -> Bool {
+        guard window >= slowWindow, remaining > 0 else { return false }
+        let speed = Double(received) / window
+        return speed < slowFloor(bytesPerSecond: bytesPerSecond) && Double(remaining) / max(speed, 1) > 2
+    }
+
     // MARK: MP4 顶层盒子
 
     /// 读顶层盒子头找画面数据起点。read(offset, count) 返回本地已有的数据（不够 8 字节返回 nil）。

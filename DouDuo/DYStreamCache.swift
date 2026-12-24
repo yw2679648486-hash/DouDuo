@@ -612,12 +612,49 @@ actor DYStreamGate {
     }
 }
 
+/// 哪些 CDN 节点最近很慢。境外网络常被分到限速节点：首字节几十毫秒，后面只有十几 KB/s，一段要传一分钟。
+final class DYLineHealth: @unchecked Sendable {
+    static let shared = DYLineHealth()
+    private let lock = NSLock()
+    private var slow: [String: Date] = [:]
+    private var lastSlow = Date.distantPast
+    private var pausedUntil = Date.distantPast
+
+    func isSlow(_ host: String?, now: Date = Date()) -> Bool {
+        guard let host else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return slow[host].map { now < $0 } ?? false
+    }
+
+    /// 当前条在这个节点上太慢。返回 true = 断开换线路；false = 继续用（刚换过还慢，是自己的网慢）
+    func noteSlow(_ host: String, now: Date = Date()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard now >= pausedUntil else { return false }
+        if now.timeIntervalSince(lastSlow) < DYStreamPlan.slowRepeat {
+            slow.removeAll()
+            pausedUntil = now.addingTimeInterval(DYStreamPlan.slowPause)
+            return false
+        }
+        lastSlow = now
+        slow[host] = now.addingTimeInterval(DYStreamPlan.slowHostPenalty)
+        return true
+    }
+
+    /// 没有别的线路可用，只能用它：别每一段都再绕一圈
+    func forgive(_ host: String?) {
+        guard let host else { return }
+        lock.lock(); slow[host] = nil; lock.unlock()
+    }
+}
+
 final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     static let shared = DYStreamLoader()
     static let queue = DispatchQueue(label: "douduo.stream.loader")
 
     private static func makeSession() -> URLSession {
-        let c = URLSessionConfiguration.default
+        // 临时会话：不沿用系统记住的「这个节点支持 HTTP/3」，新会话先走 HTTP/2（境外慢请求都落在 HTTP/3 节点上）
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = .shared
         // 6 正好等于「当前条 + 5 条预热」的连接数，再多一个请求就只能排队，
         // 日志里 12:07 那批 -1200/-1001 超时就是排到 20 秒被掐掉。放到 8 留出余量。
         c.httpMaximumConnectionsPerHost = 8
@@ -669,6 +706,40 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         streams.forEach { $0.abortForRevive() }
         old.finishTasksAndInvalidate()
         DYLiveModel.log("DDSTREAM revive away=\(Int(away))s aborted=\(streams.count)")
+    }
+
+    /// 换线路时换一个新会话，后面的请求重新建连。旧会话晚点再收：刚拿到它的请求还要在上面建任务
+    private func renewSession() {
+        lock.lock(); let old = _session; _session = DYStreamLoader.makeSession(); lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) { old.finishTasksAndInvalidate() }
+    }
+
+    /// 盯着当前条这段的下载速度，太慢就断开（下载循环从已写到的位置换线路接着下）
+    private func watchSpeed(_ e: DYStreamEntry, _ chunks: DYChunkStream, host: String, length: Int64) -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [weak self, weak chunks] in
+            var samples: [(at: Date, bytes: Int64)] = []
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, let chunks else { return }
+                // 预热条本来就在给当前条让带宽，慢是正常的，不判
+                guard DYStreamStore.shared.isCurrent(e.id) else { samples = []; continue }
+                let now = Date(), got = chunks.received
+                samples.append((now, got))
+                while samples.count > 2, now.timeIntervalSince(samples[1].at) >= DYStreamPlan.slowWindow { samples.removeFirst() }
+                let first = samples[0], window = now.timeIntervalSince(first.at)
+                e.lock.lock(); let bps = e.shape?.bytesPerSecond; e.lock.unlock()
+                guard DYStreamPlan.lineTooSlow(window: window, received: got - first.bytes, remaining: length - got, bytesPerSecond: bps) else { continue }
+                let speed = Int(Double(got - first.bytes) / window / 1024)
+                guard DYLineHealth.shared.noteSlow(host) else {
+                    DYLiveModel.log("DDLINE \(e.id.suffix(6)) slow keep host=\(host) \(speed)KB/s")
+                    return
+                }
+                DYLiveModel.log("DDLINE \(e.id.suffix(6)) slow switch host=\(host) \(speed)KB/s left=\((length - got) / 1024)KB")
+                self.renewSession()
+                chunks.abortForSlow()
+                return
+            }
+        }
     }
 
     private let lock = NSLock()
@@ -1085,13 +1156,34 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         var candidates = e.source.map { [e.resolved, $0].compactMap { $0 } } ?? e.sources
         if let s = e.source, !candidates.contains(s) { candidates.append(s) }
         if e.source != nil { candidates += e.sources.filter { !candidates.contains($0) } }
-        let knownTotal = e.total
+        var knownTotal = e.total
         e.lock.unlock()
-        for target in candidates {
+        // 已写进文件（也喂给播放器）到哪：中途换地址从这里接着下，不重复喂
+        var pos = range.lowerBound
+        var index = 0
+        var slowSkipped = false, lastResort = false
+        while true {
+            if index >= candidates.count {
+                // 因为慢而跳过 / 断开过，别的地址又都不行：回到锁定的来源，再慢也用它下完
+                guard slowSkipped, !lastResort else { break }
+                lastResort = true
+                e.lock.lock(); let back = e.source ?? candidates.first; e.lock.unlock()
+                guard let back else { break }
+                candidates.append(back)
+            }
+            let target = candidates[index]
+            index += 1
             try Task.checkCancellation()
+            // 还不知道文件大小时不挑线路：别的地址可能是另一个清晰度
+            let picky = knownTotal != nil && !lastResort
+            if picky, DYLineHealth.shared.isSlow(target.host) {
+                slowSkipped = true
+                if target == e.resolved { e.lock.lock(); e.resolved = nil; e.lock.unlock() }
+                continue
+            }
             var r = URLRequest(url: target)
             DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            r.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+            r.setValue("bytes=\(pos)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
             do {
                 // 按块收（URLSession 每次给几十 KB），不再逐字节 `for try await b in bytes`：
                 // 逐字节一条 10MB 视频就是一千万次异步迭代，真机分析里是后台 CPU 第一大户（发烫原因之一）
@@ -1131,14 +1223,29 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     lastError = URLError(.badServerResponse)
                     continue
                 }
+                let host = http.url?.host ?? target.host ?? "-"
+                // 跳转后又落到慢节点：换下一个地址
+                if picky, DYLineHealth.shared.isSlow(host) {
+                    slowSkipped = true
+                    lastError = URLError(.timedOut)
+                    continue
+                }
+                if lastResort { DYLineHealth.shared.forgive(host) }
                 e.lock.lock()
                 if e.total == nil { e.total = total }
                 if e.source == nil { e.source = target }
-                if let final = http.url, final != target { e.resolved = final }
+                // 避开慢节点选中的直连地址也记下，后面几段直接用它，不再每段都绕一次跳转
+                if let final = http.url, final != target || (slowSkipped && !lastResort) { e.resolved = final }
+                knownTotal = e.total
                 e.lock.unlock()
+                // 200 是整条重来，中途断开白下；最后一次机会也不断
+                let watch = http.statusCode == 206 && !lastResort
+                    ? watchSpeed(e, chunks, host: host, length: range.upperBound - pos) : nil
+                defer { watch?.cancel() }
                 // 200 = 服务器不认 Range，回来的是整条：从 0 写，不直接喂（serve 循环会从本地读）
-                var offset = http.statusCode == 206 ? range.lowerBound : 0
-                let feed = http.statusCode == 206 ? sink : nil
+                let partial = http.statusCode == 206
+                var offset = partial ? pos : 0
+                let feed = partial ? sink : nil
                 var buf = Data(); buf.reserveCapacity(64 * 1024)
                 func flush() throws {
                     try Task.checkCancellation()
@@ -1148,6 +1255,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     feed?(buf)
                     DYStreamStore.shared.noteFetched(Int64(buf.count))
                     offset += Int64(buf.count)
+                    if partial { pos = offset }
                     buf.removeAll(keepingCapacity: true)
                 }
                 #if DEBUG
@@ -1171,8 +1279,12 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 // 回前台作废的旧连接：不换地址、不清跳转结果，直接抛给调用方从「已写到哪」重算再拉
                 // （serve 已经按块喂过播放器，这里原地重下同一段会把重复字节喂进去）
                 if DYChunkStream.isRevive(error) { throw error }
-                if target == e.resolved { e.lock.lock(); e.resolved = nil; e.lock.unlock() }
+                let slow = DYChunkStream.isSlow(error)
+                if slow { slowSkipped = true }
+                if slow || target == e.resolved { e.lock.lock(); e.resolved = nil; e.lock.unlock() }
                 lastError = error
+                // 断开前刚好已经收完
+                if pos >= range.upperBound { DYStreamStore.shared.finishIfComplete(e); return }
             }
         }
         throw lastError
@@ -1251,7 +1363,10 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
 
     func raisePriority(_ p: Float) { task?.priority = p }
 
-    private var revived = false
+    private var revived = false, tooSlow = false
+    private var receivedBytes: Int64 = 0
+    /// 网络上实际收到多少（不管消费到哪）
+    var received: Int64 { lock.lock(); defer { lock.unlock() }; return receivedBytes }
     var onMetrics: ((URLSessionTaskMetrics) -> Void)?
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         onMetrics?(metrics)
@@ -1259,6 +1374,15 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
     static func isRevive(_ error: Error) -> Bool {
         let n = error as NSError
         return n.domain == NSURLErrorDomain && n.code == URLError.networkConnectionLost.rawValue && n.userInfo["dd.revive"] as? Bool == true
+    }
+    static func isSlow(_ error: Error) -> Bool {
+        let n = error as NSError
+        return n.domain == NSURLErrorDomain && n.userInfo["dd.slow"] as? Bool == true
+    }
+    /// 线路太慢：断开，由下载循环换地址从已写到的位置续
+    func abortForSlow() {
+        lock.lock(); tooSlow = true; lock.unlock()
+        task?.cancel()
     }
     /// 回前台作废：按「连接断了」结束（不是取消——取消会让播放器的数据请求永远挂着没人答）
     func abortForRevive() {
@@ -1274,6 +1398,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock(); receivedBytes += Int64(data.count); lock.unlock()
         cont.yield(data)
     }
 
@@ -1282,6 +1407,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
         let k = respCont; respCont = nil
         var error = error
         if revived { error = URLError(.networkConnectionLost, userInfo: ["dd.revive": true]) }
+        else if tooSlow, error != nil { error = URLError(.timedOut, userInfo: ["dd.slow": true]) }
         if let error { failed = error }
         lock.unlock()
         if let error {
