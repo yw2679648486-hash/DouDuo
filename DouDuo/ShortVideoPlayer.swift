@@ -2495,7 +2495,7 @@ struct PlayerPage: View {
         }
         if DDRemoteOwner.instance != playbackID { bindRemote(); return }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: title.isEmpty ? "抖多" : title,
+            MPMediaItemPropertyTitle: title.isEmpty ? "抖音lite" : title,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: t,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playRate) : 0,
