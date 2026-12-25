@@ -66,6 +66,8 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
     var aiDeclaration: String? = nil
     /// Optional for compatibility with sessions saved before hashtag support.
     var hashtagNames: [String]? = nil
+    /// 抖音给作品分的类，从大到小最多三级（萌宠 / 宠物猫 / 猫vlog日常）；旧缓存没有
+    var categories: [String]? = nil
     /// 网页推荐里的广告（is_ads / raw_ad_data）。以前直接丢，现在保留并在简介下方标「广告」，设置可关（DYFeedExtras.adKey）
     var isAd: Bool? = nil
     /// 推荐流里混进来的直播间卡片（cell_room）。有值时这一页是直播，不是视频。
@@ -1437,7 +1439,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       const pd = v.play_addr || {};
       return {
         id: String(a.aweme_id), desc: a.desc || '',
-        hashtagNames: [...new Set([...(a.text_extra || []).map(t => t.hashtag_name), ...(a.cha_list || []).map(t => t.cha_name)].filter(t => typeof t === 'string' && t.trim()))], width: v.width || 0, height: v.height || 0, duration: (v.duration || 0) / 1000,
+        hashtagNames: [...new Set([...(a.text_extra || []).map(t => t.hashtag_name), ...(a.cha_list || []).map(t => t.cha_name)].filter(t => typeof t === 'string' && t.trim()))],
+        categories: (Array.isArray(a.video_tag) ? a.video_tag : []).filter(Boolean).sort((x, y) => (x.level || 0) - (y.level || 0)).map(t => t.tag_name).filter(t => typeof t === 'string' && t.trim()).slice(0, 3), width: v.width || 0, height: v.height || 0, duration: (v.duration || 0) / 1000,
         // ⚠️ 播放优先用重定向地址 /aweme/v1/play/：直连 CDN(douyinvod) 现在一律 403
         //（2026-11 实测新拉的数据也是 403），拿它起播会一直等到 AVPlayer 超时（10–30 秒黑屏）。
         // play = 重定向（能播、稳定）；playAlt = 直连 CDN（仅作兜底，下载仍优先用它快速重定向都行）
@@ -1950,16 +1953,56 @@ final class DYFeedModel: ObservableObject {
 
     /// 从候选池排进列表，顺便穿插短视频。返回排了几条推荐（混进来的不算，免得少拉推荐）
     private func place(_ maxN: Int, relaxed: Bool = false) -> Int {
+        guard maxN > 0 else { return 0 }
         let start = items.count
+        if let plan {
+            planned = true
+            pool = plan.arrange(pool, after: items, count: maxN, allow: allowedRecommendations)
+        } else if planned {
+            // 刚从本地推荐换回网页推荐：之前攒的候选不要了
+            planned = false
+            pool = []
+        }
         let n = fill(maxN, relaxed: relaxed)
         guard n > 0, !landscapeOnlyActive else { return n }
         let added = Array(items[start...])
+        if let plan {
+            noteFlags(added)
+            plan.placed(added)
+            return n
+        }
         let mixed = Self.mixIn(added, Array(items[..<start]), Set(pool.map(\.id)), allowedRecommendations)
         if mixed.count > added.count {
             noteFlags(mixed)
             items.replaceSubrange(start..., with: mixed)
         }
         return n
+    }
+
+    /// 本地推荐（App 启动时注入 DYLocalFeed；脚本测试里没有）
+    static var planner: (any DYFeedPlanner)?
+    private var planned = false
+    /// 现在是不是由本地来挑；只看横屏时照旧按顺序放
+    var plan: (any DYFeedPlanner)? {
+        guard let p = Self.planner, p.active, !landscapeOnlyActive else { return nil }
+        return p
+    }
+
+    /// 从候选里再排 n 条到列表后面（不联网）
+    func topUp(_ n: Int) {
+        guard !offlinePlayback, n > 0 else { return }
+        _ = place(n)
+    }
+
+    /// 喜好刚变：当前条后面留两条（已经缓冲好了），再往后的重新挑
+    func replan(after index: Int) {
+        let keep = index + 3
+        guard let plan, !offlinePlayback, items.count > keep else { return }
+        let later = Array(items[keep...])
+        items.removeSubrange(keep...)
+        plan.unplaced(later)
+        pool = later + pool
+        _ = place(later.count)
     }
 
     /// 账号里已点赞/已收藏的，进页面就是选中态
@@ -2079,7 +2122,7 @@ final class DYFeedModel: ObservableObject {
         }
     }
 
-    func loadMore(_ bridge: DouyinBridge) async {
+    func loadMore(_ bridge: DouyinBridge, want asked: Int? = nil) async {
         guard !offlinePlayback else { return }
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" {
@@ -2095,16 +2138,18 @@ final class DYFeedModel: ObservableObject {
         loading = true
         defer { loading = false }
         let epoch = offlineEpoch
-        let want = 6
+        let plan = self.plan
+        let want = asked ?? plan?.ahead ?? 6
         // 列表是空的（冷启动 / 下拉刷新）：先拿到能播的第一条就返回让它起播，剩下的由划动时的补拉接上；
         // 否则要凑满 6 条、竖横比例还要对上，接口连着几页没竖屏时要白等好几页（每页约 2 秒）
         let firstScreen = items.isEmpty
         // 平时凑够 3 条就停，不为了凑满再多拉一页：越晚拉，越能用上刚看完、刚点赞的
-        let enough = firstScreen ? 1 : 3
+        // 本地推荐手头有一池候选，排满要的条数就行；候选不够比时顺便多拉一页
+        let enough = firstScreen ? 1 : plan == nil ? 3 : want
         var added = place(want)
         do {
             var pages = 0
-            while added < enough && pages < 8 && (hasMore || items.isEmpty) {
+            while (added < enough || (pages == 0 && plan?.needsMore(pool.count) == true)) && pages < 8 && (hasMore || items.isEmpty) {
                 let r = try await bridge.fetchFeed()
                 guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return }
                 pages += 1
@@ -2112,6 +2157,7 @@ final class DYFeedModel: ObservableObject {
                 let fresh = unseen(allowedRecommendations(r.items)).filter { a in !seen.contains(a.id) && (a.play != nil || !a.images.isEmpty || a.live != nil) }
                 noteFlags(fresh)
                 pool.append(contentsOf: fresh)
+                plan?.fetched(max(fresh.count, r.items.count / 2))
                 hasMore = r.hasMore || !r.items.isEmpty
                 added += place(want - added)
                 // 首屏这一页比例凑不上（全是横屏）也先按原顺序放进来，别为了比例让用户干等
@@ -2129,6 +2175,23 @@ final class DYFeedModel: ObservableObject {
     }
 
     func reset() { items = []; hasMore = true; error = nil; pool = []; mixCredit = 1 - Self.portraitTarget }
+}
+
+/// 本地推荐要会的几件事（DYLocalFeed）
+@MainActor
+protocol DYFeedPlanner: AnyObject {
+    var active: Bool { get }
+    /// 当前条后面提前排好几条
+    var ahead: Int { get }
+    /// 候选还够不够挑
+    func needsMore(_ pool: Int) -> Bool
+    /// 喜好有没有明显变化（问一次就清掉）
+    func takeChange() -> Bool
+    func fetched(_ n: Int)
+    /// 候选重新排：最前面 count 条是挑好的
+    func arrange(_ pool: [DYAweme], after existing: [DYAweme], count: Int, allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme]
+    func placed(_ items: [DYAweme])
+    func unplaced(_ items: [DYAweme])
 }
 
 private struct DYFeedHostFrameKey: PreferenceKey {
@@ -7189,9 +7252,12 @@ extension DYFeedModel {
 
     func replaceRecommendations(with replacement: DYFeedModel) {
         guard !replacement.items.isEmpty else { return }
+        // 本地推荐：手头的候选还没给你看过，接着留着比
+        let taken = Set(replacement.items.map(\.id)).union(replacement.pool.map(\.id))
+        let kept = plan == nil ? [] : pool.filter { !taken.contains($0.id) }
         reset()
         items = replacement.items
-        pool = replacement.pool
+        pool = replacement.pool + kept
         liked.formUnion(replacement.liked)
         collected.formUnion(replacement.collected)
     }
@@ -7279,6 +7345,7 @@ extension DYFeedModel {
                 case .ok:
                     await MainActor.run {
                         if want { DYShortMix.shared.interest(self.items.first { $0.id == id }, strong: true) }
+                        if want { DYLocalFeed.shared.act(self.items.first { $0.id == id }, .collect) }
                         if want { DYCollectPrompt.shared.show(id, owner: .feed) } else { self.showToast("已取消收藏") }
                     }
                 case .notLoggedIn:

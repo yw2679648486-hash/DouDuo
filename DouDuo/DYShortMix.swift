@@ -33,6 +33,10 @@ enum DYShortMixLevel: String, CaseIterable, Identifiable {
     var detail: String {
         self == .off ? "只看抖音推荐的" : "每 10 条混约 \(perTen) 条相关的、关注的人发的短视频"
     }
+    /// 用本地推荐时，同一个设置管短视频要优先多少
+    var localDetail: String {
+        self == .off ? "长短一样对待，只看喜好" : "1 分半以内的加分，3 分钟以上的减分"
+    }
 }
 
 @MainActor @Observable
@@ -160,6 +164,22 @@ final class DYShortMix {
             return c.item
         }
         return nil
+    }
+
+    // MARK: 给本地推荐当候选（用本地推荐时不走上面的穿插）
+
+    func drainRelated(_ n: Int) -> [(DYAweme, String)] {
+        let out = related.prefix(max(0, n)).map { ($0.item, $0.seed) }
+        related.removeFirst(out.count)
+        for (a, seed) in out { placed[a.id] = seed }
+        return out
+    }
+
+    func drainFollow(_ n: Int) -> [DYAweme] {
+        let out = Array(follow.prefix(max(0, n)))
+        follow.removeFirst(out.count)
+        for a in out { placed[a.id] = "" }
+        return out
     }
 
     // MARK: 备货

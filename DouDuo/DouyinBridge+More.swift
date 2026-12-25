@@ -276,7 +276,10 @@ extension DouyinBridge {
             r = try JSONDecoder().decode(DYFollowWrite.self, from: try await call(Self.followWriteJS, args: args, attempts: 1))
             DYLiveModel.log("DDSEND follow retry uid=\(uid) status=\(r.status) code=\(r.statusCode ?? -1) follow=\(r.followStatus ?? -1)")
         }
-        if r.status == 200, (r.statusCode ?? 0) == 0 { return .ok }
+        if r.status == 200, (r.statusCode ?? 0) == 0 {
+            if follow { DYLocalFeed.shared.followed(uid) }
+            return .ok
+        }
         if r.statusCode == 8 || (r.msg ?? "").contains("未登录") { return .notLoggedIn }
         return .failed(r.msg?.isEmpty == false ? r.msg! : "HTTP \(r.status) / code \(r.statusCode ?? -1)")
     }

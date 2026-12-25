@@ -21,6 +21,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @AppStorage(DYCommentTone.key) private var commentTone = DYCommentTone.defaultTone
     @AppStorage(DYCommentPlayback.key) private var commentPlayback = DYCommentPlayback.defaultMode
+    @AppStorage(DYFeedSource.key) private var feedSource = DYFeedSource.defaultSource
     @AppStorage(DYShortMixLevel.key) private var shortMix = DYShortMixLevel.defaultLevel
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
@@ -211,10 +212,23 @@ struct DYSettingsScreen: View {
                 }
 
                 Section {
+                    DDSettingRow(icon: "wand.and.stars", tint: DDSettingTint.blue, title: "推荐来源",
+                                 subtitle: feedSource.detail) {
+                        Picker("推荐来源", selection: $feedSource) {
+                            ForEach(DYFeedSource.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.feedSource")
+                    }
+                    NavigationLink { DYTasteScreen() } label: {
+                        DDSettingRow(icon: "heart.text.square.fill", tint: DDSettingTint.blue, title: "我的喜好",
+                                     subtitle: DYLocalFeed.shared.learned) { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.taste")
                     DDSettingRow(icon: "sparkles.tv", tint: DDSettingTint.blue, title: "推荐跟着观看调整",
                                  subtitle: DYWatchReportStatus.shared.text.isEmpty ? "看完、点赞的会告诉抖音" : DYWatchReportStatus.shared.text) { EmptyView() }
-                    DDSettingRow(icon: "rectangle.stack.badge.plus", tint: DDSettingTint.blue, title: "混入短视频",
-                                 subtitle: shortMix == .off || DYShortMix.shared.status.isEmpty ? shortMix.detail : shortMix.detail + "。" + DYShortMix.shared.status) {
+                    DDSettingRow(icon: "rectangle.stack.badge.plus", tint: DDSettingTint.blue, title: feedSource == .local ? "短视频优先" : "混入短视频",
+                                 subtitle: feedSource == .local ? shortMix.localDetail : shortMix == .off || DYShortMix.shared.status.isEmpty ? shortMix.detail : shortMix.detail + "。" + DYShortMix.shared.status) {
                         Picker("混入短视频", selection: $shortMix) {
                             ForEach(DYShortMixLevel.allCases) { Text($0.title).tag($0) }
                         }

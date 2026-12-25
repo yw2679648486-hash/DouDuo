@@ -182,6 +182,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in host.refillIfStuck(reason: "timer") }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             host.saveSession()
+            DYLocalFeed.shared.save()
         }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in
             let threads = DYThreadGuard.sample()
@@ -200,6 +201,8 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             if DDPlayback.shared.appIsActive { host.saveSession() }
         }
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
+        // 点开评论看也算感兴趣
+        .onChange(of: host.showComments) { _, shown in if shown { DYLocalFeed.shared.act(host.current, .comment) } }
         .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in host.remixUpcoming() }
         .onReceive(DYOfflineDownloads.shared.$isOffline.removeDuplicates()) { offline in

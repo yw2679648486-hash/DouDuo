@@ -41,7 +41,7 @@ final class DYWatchSignals {
         }
     }
 
-    struct Left: Equatable { var finished: Bool; var position: Double }
+    struct Left: Equatable { var finished: Bool; var position: Double; var played = 0.0 }
 
     private struct Watch { var author = "", played = 0.0, position = 0.0, finished = false }
     private var watches: [String: Watch] = [:]
@@ -78,7 +78,7 @@ final class DYWatchSignals {
         guard let w = watches.removeValue(forKey: id) else { return nil }
         if w.played >= 30 { Prefer.add(id, w.author, to: &prefer.halfMin) }
         if w.played >= 60 { Prefer.add(id, w.author, to: &prefer.min) }
-        return Left(finished: w.finished, position: w.position)
+        return Left(finished: w.finished, position: w.position, played: w.played)
     }
 
     /// 拉推荐时取走；没拉到要用 putBack 放回来

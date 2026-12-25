@@ -186,6 +186,7 @@ struct DouDuoApp: App {
         Task { @MainActor in DYCacheLimit.startMonitoring() }
         // 推荐接口新推来的，划到过就跳过
         DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
+        DYFeedModel.planner = DYLocalFeed.shared
         DYFeedModel.mixIn = { DYShortMix.shared.weave($0, after: $1, excluding: $2, allow: $3) }
         DYLaunchMute.apply()
         DYLaunchAutoNext.apply()

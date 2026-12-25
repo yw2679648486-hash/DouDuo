@@ -126,11 +126,12 @@ extension DYRecommendFeedHost {
         scrollEndTask?.cancel(); userScrolling = false
         showComments = false
         if currentID == id { currentID = next; scrollID = next }
-        feed.items.remove(at: i)
+        let disliked = feed.items.remove(at: i)
         resume[id] = nil
         saveSession()
         showToast("将减少此类推荐")
         DYShortMix.shared.disliked(id)
+        DYLocalFeed.shared.act(disliked, .dislike)
         Task {
             await DYVideoCache.shared.markWatched(id)
             do {
@@ -381,7 +382,7 @@ extension DYRecommendFeedHost {
         // 下一条是直播：先在后台连上（划到就有画面）
         DYFeedLiveWarm.shared.update(current: feed.items[i], next: feed.items.indices.contains(i + 1) ? feed.items[i + 1] : nil)
         // 备好要混进推荐的短视频（相关的、关注的人发的）
-        Task(priority: .utility) { await DYShortMix.shared.refill(bridge) }
+        Task(priority: .utility) { await DYShortMix.shared.refill(bridge, level: feed.plan == nil ? .current : .normal) }
         // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
         let curID = feed.items[i].id
         let ahead = Array(feed.items.dropFirst(i + 1))
@@ -394,6 +395,8 @@ extension DYRecommendFeedHost {
             await DYVideoCache.shared.markWatched(curID)
             await DYVideoCache.shared.focus(current: currentItem, ahead: ahead)
         }
+        // 本地推荐：等这次换条处理完（上一条看得怎样要先记下来）再挑后面的
+        guard feed.plan == nil else { Task { await planAhead() }; return }
         // 后面不足 6 条就继续拉推荐（节流 4 秒一次）。别提前拉太多：推荐是按请求那一刻的喜好给的，
         // 以前总备着 10～20 条，刚点的赞、刚看完的要十几条以后才起作用（网页版只提前 3 条左右）
         let want = 6
@@ -412,6 +415,23 @@ extension DYRecommendFeedHost {
                 }
             }
         }
+    }
+
+    /// 本地推荐：喜好变了就重挑后面的，把前面几条补满，候选不够就再拉一页来比
+    func planAhead() async {
+        guard let plan = feed.plan, initialized, !refreshing, !feed.offlinePlayback, let i = currentIndex else { return }
+        if plan.takeChange() { feed.replan(after: i) }
+        feed.topUp(plan.ahead - (feed.items.count - i - 1))
+        Task(priority: .utility) { await DYLocalFeed.shared.refill(bridge) }
+        let left = feed.items.count - i - 1
+        guard left < plan.ahead || plan.needsMore(feed.pool.count), !feed.loading,
+              Date().timeIntervalSince(lastFeedPull) > (left <= 2 ? 1.5 : 4) else { return }
+        lastFeedPull = Date()
+        await feed.loadMore(bridge, want: max(0, plan.ahead - left))
+        guard !feed.offlinePlayback, let j = currentIndex else { return }
+        preloader.update(feed.items, current: j)
+        await DYVideoCache.shared.focus(current: feed.items[j], ahead: Array(feed.items.dropFirst(j + 1)))
+        if feed.items.count - j - 1 < plan.ahead { focusCurrent() }
     }
 
     /// 推荐列表在当前条之后已经没东西可划（开 App 时拉推荐失败，只剩启动缓存那一条）：补拉一页。

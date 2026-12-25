@@ -12,7 +12,7 @@ MAIN = r'''
         while t < from + seconds { t += 0.25; s.tick(id, t) }
     }
     s.enter("a", author: "ua"); watch("a", 20)
-    check(s.leave("a") == .init(finished: false, position: 20) && s.prefer.count == 0, "只看了 20 秒：不算")
+    check(s.leave("a") == .init(finished: false, position: 20, played: 20) && s.prefer.count == 0, "只看了 20 秒：不算")
     s.enter("b", author: "ub"); watch("b", 31)
     _ = s.leave("b")
     check(s.prefer.halfMin == ["b", "ub"] && s.prefer.min.isEmpty, "看满 30 秒")
@@ -80,5 +80,5 @@ has("if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }" in x
 rep = h[h.index("func reportWatch(old"):][:1200]
 has(rep.index("bridge.leftVideo(") < rep.index("item.live == nil else { return }"), "划到直播间时，上一条照样结算")
 has(w.count("bridge.leftVideo(previous)") == 1 and "bridge?.leftVideo(current)" in w, "关注页、列表播放器同一口径")
-has("let want = 6\n" in h and "let enough = firstScreen ? 1 : 3\n" in f, "不提前拉太多")
+has("let want = 6\n" in h and "let enough = firstScreen ? 1 : plan == nil ? 3 : want\n" in f, "不提前拉太多")
 sys.exit(bad)

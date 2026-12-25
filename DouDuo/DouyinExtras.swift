@@ -1992,6 +1992,7 @@ final class DYLikeSyncCenter: ObservableObject {
     func record(id: String, item: DYAweme?, liked: Bool) {
         if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }
         if liked { DYShortMix.shared.interest(item, strong: true) }
+        if liked { DYLocalFeed.shared.act(item, .like) }
         state.record(id: id, item: item, liked: liked)
         lastChange = DYLikeChange(id: id, liked: liked)
         DYLiveModel.log("DDLIKESYNC record id=\(id) liked=\(liked) pendingAdds=\(state.activePendingAdds().count)")
