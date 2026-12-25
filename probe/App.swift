@@ -6,6 +6,9 @@ import SwiftUI
         case "bar": BarScene()
         case "key1": KeyScene(ignores: true)
         case "key2": KeyScene(ignores: false)
+        case "toneC": ToneGrid(cover: "color").preferredColorScheme(.dark)
+        case "toneW": ToneGrid(cover: "white").preferredColorScheme(.light)
+        case "sheet": ToneSheet()
         default: Shot()
         }
     } }

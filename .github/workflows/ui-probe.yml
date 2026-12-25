@@ -30,12 +30,9 @@ jobs:
           xcrun simctl install "$U" P.app
           shot() { xcrun simctl io "$U" screenshot "out/$1.png"; }
           go() { xcrun simctl terminate "$U" t.probe || true; SIMCTL_CHILD_SCENE="$1" xcrun simctl launch "$U" t.probe; }
-          go glass; sleep 12; shot glass
-          go bar; sleep 4; shot bar0; sleep 5; shot bar1
-          xcrun simctl spawn "$U" defaults write t.probe bars -float 0.5
-          go bar; sleep 4; shot bar50
-          go key1; sleep 7; shot key1
-          go key2; sleep 6; shot key2
+          go toneC; sleep 12; shot toneC
+          go toneW; sleep 5; shot toneW
+          go sheet; sleep 5; shot sheet
       - uses: actions/upload-artifact@v4
         if: always()
         with:
