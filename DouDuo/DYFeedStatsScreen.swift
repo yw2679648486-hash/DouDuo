@@ -52,6 +52,7 @@ struct DYFeedStatsScreen: View {
                                ("划走过再试", local.filter { $0.k == "retry" })])
                     }
                 }
+                answers(list)
                 Section("按视频长短") {
                     table([("30 秒内", list.filter { $0.d <= 30 }),
                            ("30～90 秒", list.filter { $0.d > 30 && $0.d <= 90 }),
@@ -68,7 +69,7 @@ struct DYFeedStatsScreen: View {
                     Button("清空统计", role: .destructive) { asking = true }
                         .accessibilityIdentifier("stats.clear")
                 } footer: {
-                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短，你看了多久、点没点赞，当时为什么挑中它，还有你对各种类型的喜好；没有标题、作者名和账号。")
+                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短，你看了多久、点没点赞，当时为什么挑中它，不感兴趣的原因和提问的回答，还有你对各种类型的喜好；没有标题、作者名和账号。")
                 }
             }
         }
@@ -89,6 +90,24 @@ struct DYFeedStatsScreen: View {
         rows = await DYLocalFeed.shared.statRows()
         loaded = true
         exported = await DYLocalFeed.shared.exportStats()
+    }
+
+    /// 提问的回答、不感兴趣的原因；一次都没有就不占地方
+    @ViewBuilder
+    private func answers(_ list: [DYFeedRow]) -> some View {
+        let asked = DYFeedSummary.asked(list), reasons = Array(DYFeedSummary.reasons(list).prefix(10))
+        if asked.asked > 0 {
+            Section("提问的回答") {
+                LabeledContent("问了几次", value: "\(asked.asked) 次，答了 \(asked.answered) 次")
+                LabeledContent("喜欢 / 一般 / 不喜欢", value: "\(asked.good) / \(asked.soso) / \(asked.bad)")
+                LabeledContent("推多了 / 刚好 / 想多看", value: "\(asked.less) / \(asked.right) / \(asked.more)")
+            }
+        }
+        if !reasons.isEmpty {
+            Section("不感兴趣的原因") {
+                ForEach(reasons, id: \.name) { reason in LabeledContent(reason.name, value: "\(reason.count) 次") }
+            }
+        }
     }
 
     private func hit(_ rows: [DYFeedRow]) -> String {

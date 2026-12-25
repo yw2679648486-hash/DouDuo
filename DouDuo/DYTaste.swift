@@ -6,7 +6,8 @@ import Foundation
 /// - 看了多少只和「差不多长的视频」比（长视频看 30 秒和短视频看 30 秒不是一回事），比平时看得多才算喜欢；
 /// - 点赞、收藏、关注这类动作比看完更有分量，「不感兴趣」最重；
 /// - 同时记长期（两周减半）和刚刚（40 分钟减半）两份，以长期为主：多看一条只挪一点点，不会马上换口味；
-/// - 同一类刚连着推了好几条时划走，多半是腻了，不当成不喜欢。
+/// - 同一类刚连着推了好几条时划走，多半是腻了，不当成不喜欢；
+/// - 「喜不喜欢」和「想不想多看」分开记：喜欢但推得太多，只少推一点，不当成不喜欢。
 /// 只存在本机，按账号分开，不上传。
 struct DYTaste: Codable, Equatable {
     struct Stat: Codable, Equatable {
@@ -17,9 +18,13 @@ struct DYTaste: Codable, Equatable {
     /// 以前喜欢的短视频：隔一阵拿去找相关的，免得老兴趣被忘掉
     struct Loved: Codable, Equatable { var id: String; var type: String; var t: TimeInterval }
     struct Creator: Codable, Equatable { var sec: String; var name: String }
+    /// 亲口说过想多看 / 少看：-3（基本不推）到 3（多多推），两个月淡一半
+    struct Want: Codable, Equatable { var v: Double; var t: TimeInterval }
 
     enum Action: String {
         case like, collect, comment, dislike
+        /// 提问页里选的：喜欢 / 一般 / 不喜欢
+        case good, soso, bad
         /// 行为价值
         var value: Double {
             switch self {
@@ -27,12 +32,16 @@ struct DYTaste: Codable, Equatable {
             case .collect: 2
             case .comment: 0.3
             case .dislike: -3
+            case .good: 1.5
+            case .soso: 0
+            case .bad: -1.5
             }
         }
     }
 
     static let longHalf: TimeInterval = 14 * 86400
     static let shortHalf: TimeInterval = 40 * 60
+    static let wantHalf: TimeInterval = 60 * 86400
     static let keep = 900
     /// 播完自动连播切走的：没有动手选，喜好只按七成调
     static let autoWeight = 0.7
@@ -47,6 +56,8 @@ struct DYTaste: Codable, Equatable {
     private(set) var seeded: Int?
     /// nil = 172 以前的记录，要重新从「喜欢」「收藏」里补一次
     private(set) var loved: [Loved]?
+    /// 键和 stats 一样；nil = 173 以前的记录
+    private(set) var wants: [String: Want]?
 
     /// 还不了解这个人时，各种长度的视频一般看几成
     private static let usual: [[Double]] = [
@@ -86,6 +97,59 @@ struct DYTaste: Codable, Equatable {
         guard a.live == nil else { return }
         learn(a, action.value, now: now)
         if action.value > 1 { remember(a); love(a, now) }
+    }
+
+    /// 不感兴趣，还说了是哪些：只扣选中的，别的不受牵连。没选就整条都扣
+    mutating func reject(_ a: DYAweme, _ reasons: [DYDislikeReason], now: Date = Date()) {
+        guard a.live == nil else { return }
+        guard !reasons.isEmpty else { return act(a, .dislike, now: now) }
+        let bad = Action.dislike.value, types = Self.categoryKeys(a)
+        for r in reasons {
+            switch r.kind {
+            case .type:
+                // 选了大类，这条视频的小类也算进去
+                for k in types.drop(while: { $0 != r.key }) { add(k, bad, 2, now: now, short: true) }
+                want(r.key, -6, floor: -3, now: now)
+                loved?.removeAll { $0.type == r.key || r.key == types.first && $0.type == Self.typeKey(a) }
+            case .topic:
+                add(r.key, bad, 2, now: now, short: true)
+                want(r.key, -6, floor: -3, now: now)
+            case .often: if let k = Self.typeKey(a) { want(k, -2, now: now) }
+            case .author: add(Self.creatorKey(a), bad, 2, now: now, short: true)
+            case .poor: add(Self.creatorKey(a), bad / 2, 1, now: now, short: true)
+            case .long: add(r.key, bad, 1, now: now, short: true)
+            case .once: break
+            }
+        }
+    }
+
+    // MARK: 想多看 / 少看
+
+    /// 在现在的基础上多推或少推几档；说「刚刚好」传 0，保持现在这样
+    mutating func want(_ key: String, _ step: Double, floor: Double = -2.4, now: Date = Date()) {
+        let old = wanted(key, now: now), v = min(3, max(old + step, min(old, floor)))
+        var all = wants ?? [:]
+        all[key] = abs(v) < 0.1 ? nil : Want(v: v, t: now.timeIntervalSince1970)
+        if all.count > 200, let drop = all.keys.min(by: { all[$0]!.t < all[$1]!.t }) { all[drop] = nil }
+        wants = all
+    }
+
+    func wanted(_ key: String, now: Date = Date()) -> Double {
+        guard let w = wants?[key] else { return 0 }
+        return w.v * exp2(-max(0, now.timeIntervalSince1970 - w.t) / Self.wantHalf)
+    }
+
+    /// 这一条：各级分类和话题加起来
+    func wanted(_ a: DYAweme, now: Date = Date()) -> Double {
+        guard wants?.isEmpty == false else { return 0 }
+        let sum = (Self.categoryKeys(a) + Self.topicKeys(a)).reduce(0) { $0 + wanted($1, now: now) }
+        return min(3, max(-3, sum))
+    }
+
+    /// 反悔了：不再特意多推少推，扣的分也还回来
+    mutating func forgive(_ key: String, now: Date = Date()) {
+        wants?[key] = nil
+        if liking(of: key, now: now) < 0 { stats[key] = nil }
     }
 
     /// 关注的是人，不代表某一条的内容
@@ -172,12 +236,15 @@ struct DYTaste: Codable, Equatable {
     static func topicKeys(_ a: DYAweme) -> [String] {
         Array(Set((a.hashtagNames ?? []).prefix(6).map { "#" + $0.lowercased() })).sorted()
     }
+    /// 只有选过「太长了」才有记录
+    static func lengthKey(_ a: DYAweme) -> String { "l:\(bucket(a.duration))" }
     static func creatorKey(_ a: DYAweme) -> String? { a.author.uid.flatMap { $0.isEmpty ? nil : "a:" + $0 } }
 
     /// 有多喜欢这一条：0 = 说不准，正 = 喜欢，负 = 不喜欢
     /// near：没怎么看过的大类，先按「喜欢这些的人多半也喜欢」来猜
     func score(_ a: DYAweme, near: Double = 0, now: Date = Date()) -> Double {
         0.9 * liking(a, now, \.ls, \.ln, trust: 1, near: near) + 0.3 * liking(a, now, \.ss, \.sn, trust: 1.5)
+            + 0.4 * liking(of: Self.lengthKey(a), now: now)
     }
 
     /// 长期有多喜欢这一类（key 见 categoryKeys）

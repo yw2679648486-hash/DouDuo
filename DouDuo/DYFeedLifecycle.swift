@@ -201,6 +201,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             if DDPlayback.shared.appIsActive { host.saveSession() }
         }
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
+        .modifier(DYDislikePrompt(host: host, feed: feed))
         // 点开评论看也算感兴趣
         .onChange(of: host.showComments) { _, shown in if shown { DYLocalFeed.shared.act(host.current, .comment) } }
         .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }

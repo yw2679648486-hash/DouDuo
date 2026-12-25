@@ -35,7 +35,7 @@ final class DYLocalFeed: DYFeedPlanner {
     /// 每 25 条里留 1 条给以前老是划走的类型：口味会变，不能划几次就再也看不到
     nonisolated static let retryEvery = 25
     /// 打分规则第几版：改了权重就加一，统计里才分得清改前改后
-    nonisolated static let tuning = 2
+    nonisolated static let tuning = 3
     /// 看最近几条来打散：小类最多 2 条、大类最多 3 条、相关视频最多 2 条
     nonisolated static let window = 10
     /// 照着同一条视频找来的，总共最多放几条
@@ -65,6 +65,8 @@ final class DYLocalFeed: DYFeedPlanner {
     @ObservationIgnored private var gaps: [String: Int] = [:]
     @ObservationIgnored private var nearby: [String: Double] = [:]
     @ObservationIgnored private var topLikes: [String: Double] = [:]
+    /// 这一轮挑的时间，算「想多看 / 少看」还剩多少
+    @ObservationIgnored private var clock = Date()
     @ObservationIgnored private var owed = 20.0
     @ObservationIgnored private var changed = false
     @ObservationIgnored private var unsaved = 0
@@ -148,17 +150,60 @@ final class DYLocalFeed: DYFeedPlanner {
         return watchedTypes.filter { $0 == type }.count >= 2
     }
 
-    func act(_ a: DYAweme?, _ action: DYTaste.Action, played: Double = 0, now: Date = Date()) {
-        guard let a else { return }
+    func act(_ a: DYAweme?, _ action: DYTaste.Action, now: Date = Date()) {
+        guard let a, !a.isAsk else { return }
         ensureScope()
         let score = taste.score(a, now: now)
         taste.act(a, action, now: now)
         note(a.id, action.rawValue, score: score)
-        // 标了不感兴趣马上就从列表里拿走，等不到划走那一步
-        if action == .dislike { record(a, score: score, played: played, finished: false, r: nil, now: now) }
-        if action == .dislike, let seed = meta[a.id]?.seed, !seed.isEmpty { badSeeds.insert(seed) }
         noteChange(strong: action != .comment)
         DYLiveModel.log("DDTASTE \(action.rawValue) \(a.id) \(a.categories?.joined(separator: "/") ?? "-")")
+    }
+
+    /// 不感兴趣：reasons 是弹窗里选的，没选就整条都算
+    func dislike(_ a: DYAweme, _ reasons: [DYDislikeReason] = [], played: Double = 0, now: Date = Date()) {
+        ensureScope()
+        let score = taste.score(a, now: now)
+        taste.reject(a, reasons, now: now)
+        note(a.id, DYTaste.Action.dislike.rawValue, score: score)
+        // 马上就从列表里拿走，等不到划走那一步
+        record(a, score: score, played: played, finished: false, r: nil, now: now)
+        amend(a.id) { $0.b = reasons.map(\.label) }
+        // 不喜欢的是内容：和它一起找来的也不要了
+        if reasons.isEmpty || reasons.contains(where: \.isAboutContent), let seed = meta[a.id]?.seed, !seed.isEmpty { badSeeds.insert(seed) }
+        noteChange(strong: true)
+        DYLiveModel.log("DDTASTE dislike \(a.id) \(reasons.map(\.label).joined(separator: ","))")
+    }
+
+    /// 问过了（答没答都记，才知道多少人不想答）
+    func asked(_ a: DYAweme) {
+        ensureScope()
+        note(a.id, "asked", score: taste.score(a))
+    }
+
+    /// 提问页的回答：这条怎么样、这类想多看还是少看
+    func answered(_ a: DYAweme, feel: DYTaste.Action?, more: Int?, now: Date = Date()) {
+        ensureScope()
+        if let feel {
+            note(a.id, feel.rawValue, score: taste.score(a, now: now))
+            taste.act(a, feel, now: now)
+        }
+        if let more, let type = DYTaste.typeKey(a) {
+            taste.want(type, Double(more), now: now)
+            amend(a.id) { $0.j = more }
+        }
+        noteChange(strong: true)
+        DYLiveModel.log("DDTASTE answer \(a.id) feel=\(feel?.rawValue ?? "-") more=\(more.map(String.init) ?? "-")")
+    }
+
+    /// 刚说了少来点：已经排在后面的也不放了
+    func unwanted(_ a: DYAweme) -> Bool { taste.wanted(a) <= -1 }
+
+    func forgive(_ key: String) {
+        ensureScope()
+        taste.forgive(key)
+        noteChange(strong: true)
+        save()
     }
 
     func followed(_ uid: String) {
@@ -184,6 +229,13 @@ final class DYLocalFeed: DYFeedPlanner {
         var p = pending[id] ?? (score, [])
         if !p.acts.contains(act) { p.acts.append(act) }
         pending[id] = p
+    }
+
+    /// 给已经记下的那条补上几项
+    private func amend(_ id: String, _ change: (inout DYFeedRow) -> Void) {
+        guard let i = recentRows.lastIndex(where: { $0.id == id }) else { return }
+        change(&recentRows[i].row)
+        store.append(recentRows[i].row, to: rowsFile)
     }
 
     private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, auto: Bool = false, r: Double?, now: Date) {
@@ -263,6 +315,8 @@ final class DYLocalFeed: DYFeedPlanner {
         box.settings = ["source": DYFeedSource.current.rawValue, "shortMix": "\(DYShortMixLevel.current.perTen)",
                         "autoNext": "\(UserDefaults.standard.bool(forKey: DYLaunchAutoNext.autoNextKey))"]
         box.taste = taste.summary()
+        box.wants = Dictionary(uniqueKeysWithValues: (taste.wants ?? [:]).keys.map { ($0, (taste.wanted($0) * 100).rounded() / 100) })
+        box.settings["ask"] = DYFeedAsk.Rate.current.rawValue
         box.loved = Dictionary(grouping: taste.loved ?? []) { String($0.type.dropFirst(2)) }.mapValues(\.count)
         box.session = got
         for (o, n) in shown { box.session["shown_" + o.rawValue] = n }
@@ -343,6 +397,7 @@ final class DYLocalFeed: DYFeedPlanner {
             if m.origin == .related, now.timeIntervalSince(m.at) > 300 { return false }
             return !seen(a.id) && (m.seed.isEmpty || !badSeeds.contains(m.seed) && seedShown[m.seed, default: 0] < Self.perSeed)
         }
+        clock = now
         gaps = [:]
         for (i, a) in existing.suffix(30).reversed().enumerated() {
             if let t = DYTaste.typeKey(a), gaps[t] == nil { gaps[t] = i }
@@ -355,9 +410,11 @@ final class DYLocalFeed: DYFeedPlanner {
             return (item: a, liking: liking, base: base(a, liking, now: now, level: level))
         }
         // 明显不喜欢的不放（除非没别的可放了），留最新的几条，隔很久再试一次
-        let disliked = rest.filter { $0.liking <= -0.5 }
-        if rest.count - disliked.count >= count { rest.removeAll { $0.liking <= -0.5 } }
-        var again = disliked.filter { $0.liking > -1.1 && $0.item.live == nil && $0.item.isAd != true && (level == .off || !isLong($0.item)) }.suffix(3)
+        // 亲口说过不看的类型，再试一次也不放
+        func refused(_ a: DYAweme) -> Bool { taste.wanted(a, now: now) <= -2.5 }
+        let disliked = rest.filter { $0.liking <= -0.5 || refused($0.item) }
+        if rest.count - disliked.count >= count { rest.removeAll { $0.liking <= -0.5 || refused($0.item) } }
+        var again = disliked.filter { $0.liking > -1.1 && !refused($0.item) && $0.item.live == nil && $0.item.isAd != true && (level == .off || !isLong($0.item)) }.suffix(3)
 
         var recent = Array(existing.suffix(Self.window - 1)), picks: [DYAweme] = []
         let pool = Dictionary(grouping: rest.compactMap { $0.item.categories?.first }) { $0 }.mapValues(\.count)
@@ -444,7 +501,7 @@ final class DYLocalFeed: DYFeedPlanner {
         case .follow: s += 0.2
         case .creator: s += 0.1
         }
-        s += comeback(a, now: now)
+        s += comeback(a, now: now) + 0.15 * taste.wanted(a, now: now)
         if a.isAd == true { s -= 0.5 }
         if a.live != nil { s -= 0.2 }
         return s
@@ -474,13 +531,16 @@ final class DYLocalFeed: DYFeedPlanner {
     /// 喜欢的类型好一阵没出现了，往前提一提
     private func comeback(_ a: DYAweme, now: Date) -> Double {
         guard let t = DYTaste.typeKey(a) else { return 0 }
-        let v = taste.liking(of: t, now: now)
+        let want = taste.wanted(a, now: now)
+        guard want > -0.5 else { return 0 }
+        let v = max(taste.liking(of: t, now: now), want * 0.15)
         return v > 0.05 ? 0.4 * min(1, v * 2.5) * Double(min(gaps[t] ?? 30, 20)) / 20 : 0
     }
 
     /// 没怎么看过，或者三十条里都没出现过，又不讨厌
     private func canExplore(_ a: DYAweme, _ liking: Double, now: Date, level: DYShortMixLevel) -> Bool {
-        isNew(a, liking, now: now, level: level)
+        guard taste.wanted(a, now: now) > -0.5 else { return false }
+        return isNew(a, liking, now: now, level: level)
             || a.live == nil && a.isAd != true && (level == .off || !isLong(a)) && liking > -0.2 && DYTaste.typeKey(a).map { gaps[$0] == nil } == true
     }
 
@@ -507,9 +567,12 @@ final class DYLocalFeed: DYFeedPlanner {
             let w = [1, 0.6, 0.3][i]
             if let type, type == DYTaste.typeKey(b) { p += i == 0 ? 2 : 0.6 * w } else if let x = c.first, x == b.categories?.first { p += 0.4 * w }
         }
-        // 再喜欢，10 条里同一小类最多 2 条、同一大类最多 3 条
-        if let type, recent.filter({ DYTaste.typeKey($0) == type }).count >= 2 { p += 2 }
-        if let x = c.first, recent.filter({ $0.categories?.first == x }).count >= 3 { p += 1.5 }
+        // 再喜欢，10 条里同一小类最多 2 条、同一大类最多 3 条。说过想多看的各放宽 1 条，嫌多的只放 1 条
+        let want = taste.wanted(a, now: clock), most = want >= 1.5 ? 3 : want <= -0.5 ? 1 : 2
+        if let type, recent.filter({ DYTaste.typeKey($0) == type }).count >= most { p += 2 }
+        if let x = c.first, recent.filter({ $0.categories?.first == x }).count >= (want >= 1.5 ? 4 : 3) { p += 1.5 }
+        // 说过「太多了」：20 条里最多 1 条
+        if want <= -1.5, let type, let gap = gaps[type], gap < 20 { p += 2 }
         // 照着同一条找来的别挤在一起；相关视频整体也只占一小部分
         if let s = meta[a.id]?.seed, !s.isEmpty {
             let near = recent.compactMap { meta[$0.id]?.seed }.filter { !$0.isEmpty }
@@ -576,8 +639,8 @@ final class DYLocalFeed: DYFeedPlanner {
 
     /// 以前喜欢的里挑一条：最近 15 条里没出现过的类型，最久没拿去找过的先来，再看哪种更喜欢
     private func oldSeed(_ now: Date) -> String? {
-        let groups = Dictionary(grouping: (taste.loved ?? []).filter { !oldSeedUsed.contains($0.id) && !lastTypes.contains($0.type) }, by: \.type)
-            .filter { taste.liking(of: $0.key, now: now) > 0 }
+        let groups = Dictionary(grouping: (taste.loved ?? []).filter { !oldSeedUsed.contains($0.id) && (!lastTypes.contains($0.type) || taste.wanted($0.type, now: now) >= 1.5) }, by: \.type)
+            .filter { taste.liking(of: $0.key, now: now) > 0 && taste.wanted($0.key, now: now) > -0.5 }
         let best = groups.keys.min { a, b in
             let x = oldSeedAt[a] ?? .distantPast, y = oldSeedAt[b] ?? .distantPast
             if x != y { return x < y }

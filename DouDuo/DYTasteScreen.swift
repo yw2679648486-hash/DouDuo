@@ -8,6 +8,7 @@ struct DYTasteScreen: View {
     var body: some View {
         let all = local.taste.ranking()
         let liked = Array(all.filter { $0.value > 0.05 }.prefix(12))
+        let wants = self.wants
         let disliked = Array(all.filter { $0.value < -0.05 }.suffix(12).reversed())
         List {
             Section {
@@ -15,6 +16,20 @@ struct DYTasteScreen: View {
                 if !local.status.isEmpty { Text(local.status).font(.subheadline).foregroundStyle(.secondary) }
             } footer: {
                 Text("看得比平时多、点赞、收藏、关注、点开评论会加分，刚出来就划走、标「不感兴趣」会减分。播完自动连播切走的，影响小一些。记录只存在这台手机上，每个账号分开。")
+            }
+            if !wants.isEmpty {
+                Section {
+                    ForEach(wants) { want in
+                        LabeledContent {
+                            Text(Self.level(want.v))
+                        } label: {
+                            Text(want.key.hasPrefix("#") ? want.key : String(want.key.dropFirst(2)))
+                        }
+                        .swipeActions { Button("恢复") { local.forgive(want.key) } }
+                    }
+                } header: { Text("你说过想多看或少看的") } footer: {
+                    Text("来自「不感兴趣」里选的和推荐里的提问，时间长了会慢慢变淡。左滑可以恢复。")
+                }
             }
             if !liked.isEmpty { Section("比较喜欢") { ForEach(liked) { row($0) } } }
             if !disliked.isEmpty { Section("不太喜欢") { ForEach(disliked) { row($0) } } }
@@ -35,6 +50,17 @@ struct DYTasteScreen: View {
             Button("清空", role: .destructive) { local.clear() }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private struct Want: Identifiable { let key: String; let v: Double; var id: String { key } }
+    private var wants: [Want] {
+        let taste = local.taste
+        let all = (taste.wants ?? [:]).keys.map { Want(key: $0, v: taste.wanted($0)) }
+        return all.filter { abs($0.v) >= 0.3 }.sorted { a, b in a.v == b.v ? a.key < b.key : a.v > b.v }
+    }
+
+    private static func level(_ v: Double) -> String {
+        v <= -2.5 ? "基本不推" : v <= -1.5 ? "少很多" : v < 0 ? "少一点" : v < 1.5 ? "多一点" : "多很多"
     }
 
     private func row(_ e: DYTaste.Entry) -> some View {

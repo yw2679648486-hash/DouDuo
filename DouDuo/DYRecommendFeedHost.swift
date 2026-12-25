@@ -119,19 +119,30 @@ extension DYRecommendFeedHost {
         if next == nil { Task { await feed.loadMore(bridge); currentID = feed.items.first?.id; scrollID = currentID } }
     }
 
-    /// 不感兴趣：立刻从列表拿掉并切到下一条，后台告诉抖音（失败只提示，不把视频塞回来）
+    /// 点了「不感兴趣」：先问是哪方面（DYDislikePrompt），关掉弹窗才真的拿走
     func dislike(_ id: String) {
+        guard let item = feed.items.first(where: { $0.id == id }), !item.isAsk else { return }
+        guard item.live == nil else { return confirmDislike(id, []) }
+        // 等长按出来的那个面板先收起，两个弹窗叠着系统会丢掉后一个
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { feed.disliking = item }
+    }
+
+    /// 从列表拿掉并切到下一条，后台告诉抖音（失败只提示，不把视频塞回来）
+    func confirmDislike(_ id: String, _ reasons: [DYDislikeReason]) {
         guard let i = feed.items.firstIndex(where: { $0.id == id }) else { return }
+        feed.dropAsk(after: i)
+        // 先记下，后面排着的同类也拿掉，免得下一条又是它
+        DYLocalFeed.shared.dislike(feed.items[i], reasons, played: DYWatchSignals.shared.played(id))
+        dropUnwanted(after: i)
         let next = i + 1 < feed.items.count ? feed.items[i + 1].id : (i > 0 ? feed.items[i - 1].id : nil)
         scrollEndTask?.cancel(); userScrolling = false
         showComments = false
         if currentID == id { currentID = next; scrollID = next }
-        let disliked = feed.items.remove(at: i)
+        feed.items.remove(at: i)
         resume[id] = nil
         saveSession()
-        showToast("将减少此类推荐")
-        DYShortMix.shared.disliked(id)
-        DYLocalFeed.shared.act(disliked, .dislike, played: DYWatchSignals.shared.played(id))
+        showToast(reasons.first?.kind == .once ? "知道了，类型不受影响" : reasons.isEmpty ? "将减少此类推荐" : "记下了，会照着少推")
+        if reasons.isEmpty || reasons.contains(where: \.isAboutContent) { DYShortMix.shared.disliked(id) }
         Task {
             await DYVideoCache.shared.markWatched(id)
             do {
@@ -145,6 +156,34 @@ extension DYRecommendFeedHost {
             }
         }
         if next == nil { Task { await feed.loadMore(bridge); currentID = feed.items.first?.id; scrollID = currentID } }
+    }
+
+    /// 刚说了少来点的类型，已经排在后面的也拿掉
+    private func dropUnwanted(after i: Int) {
+        guard feed.plan != nil else { return }
+        feed.drop(after: i) { DYLocalFeed.shared.unwanted($0) }
+    }
+
+    /// 隔几十条，在正看的这条后面放一页提问（DYFeedAsk）。看够几秒、手没在划的时候才放，画面不会动
+    func offerAsk() async {
+        guard feed.plan != nil, let item = current, DYFeedAsk.shared.ready(item) else { return }
+        do { try await Task.sleep(for: .seconds(DYFeedAsk.settle)) } catch { return }
+        guard currentID == item.id, !userScrolling, !refreshing, !showComments, !feed.offlinePlayback, feed.disliking == nil,
+              DYFeedAsk.shared.ready(item), let i = currentIndex, i + 1 < feed.items.count else { return }
+        let page = DYFeedAsk.shared.page(for: item)
+        guard !feed.items.contains(where: { $0.id == page.id }) else { return }
+        DYReadiness.mark(page.id)
+        feed.items.insert(page, at: i + 1)
+        DYLiveModel.log("DDASK after \(item.id.suffix(6))")
+    }
+
+    /// 两个问题都答了：停一下让人看清选了什么，再滑到下一条
+    func askAnswered(_ id: String) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard currentID == id, !userScrolling, let i = currentIndex, i + 1 < feed.items.count else { return }
+            advance(from: id, to: feed.items[i + 1].id)
+        }
     }
 
     /// 推荐是一页页拉回来、一条条排进列表的。以前要等首批 6 条全部凑齐才定「当前条」、才给后面的备播放器
@@ -384,15 +423,15 @@ extension DYRecommendFeedHost {
         // 备好要混进推荐的短视频（相关的、关注的人发的）
         Task(priority: .utility) { await DYShortMix.shared.refill(bridge, level: feed.plan == nil ? .current : .normal) }
         // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
-        let curID = feed.items[i].id
-        let ahead = Array(feed.items.dropFirst(i + 1))
+        // 提问页不是视频：后面的照常备着，它自己不下载也不查地区
+        let currentItem = feed.items[i].isAsk ? nil : feed.items[i]
+        let ahead = feed.items.dropFirst(i + 1).filter { !$0.isAsk }
         let regionIDs = ahead.prefix(2).filter {
             DYPublicationRegion.name(for: $0.publicationCityCode, country: $0.publicationCountry) == nil
         }.map(\.id)
         Task(priority: .utility) { await DYPublicationRegionClient.shared.prefetch(regionIDs) }
-        let currentItem = feed.items[i]
         Task {
-            await DYVideoCache.shared.markWatched(curID)
+            if let currentItem { await DYVideoCache.shared.markWatched(currentItem.id) }
             await DYVideoCache.shared.focus(current: currentItem, ahead: ahead)
         }
         // 本地推荐：等这次换条处理完（上一条看得怎样要先记下来）再挑后面的
@@ -460,6 +499,11 @@ extension DYRecommendFeedHost {
     /// 自动连播：播完滑到下一条；快到底时先补一页
     func playNext(after id: String) {
         guard currentID == id, let i = currentIndex else { return }
+        // 没动手划就不问：先拿掉提问页，等列表更新好再滑
+        if feed.dropAsk(after: i) {
+            Task { try? await Task.sleep(for: .milliseconds(80)); playNext(after: id) }
+            return
+        }
         if feed.offlinePlayback {
             if let next = nextOfflineRecommendation(after: i) {
                 advance(from: id, to: next.id)
@@ -490,6 +534,7 @@ extension DYRecommendFeedHost {
     /// 画中画小窗连播（DYPiPChain）：某条之后的下一条；到尾就先补一页。离线播放不走小窗连播
     func pipNext(after id: String) async -> DYAweme? {
         guard !feed.offlinePlayback, let i = feed.items.firstIndex(where: { $0.id == id }) else { return nil }
+        feed.dropAsk(after: i)
         if i + 1 < feed.items.count { return feed.items[i + 1] }
         await feed.loadMore(bridge)
         guard let j = feed.items.firstIndex(where: { $0.id == id }), j + 1 < feed.items.count else { return nil }
@@ -654,14 +699,19 @@ extension DYRecommendFeedHost {
         if feed.onlineContinuationID == old { feed.onlineContinuationID = nil }
         guard !feed.offlinePlayback else { return }
         let seen = bridge.leftVideo(old.flatMap { id in feed.items.first { $0.id == id } }, feed: true)
+        let fromAsk = old?.hasPrefix(DYFeedAsk.prefix) == true
+        if let old, fromAsk { DYFeedAsk.shared.leave(old); if let i = currentIndex { dropUnwanted(after: i) } }
         guard let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
+        // 提问页不是视频，不能报给抖音
+        guard !item.isAsk else { return DYFeedAsk.shared.shown(new) }
+        DYFeedAsk.shared.passed()
         // 只要划到就算看过：之后推荐再推这条直接跳过
         DYSeenHistory.shared.mark(new)
         DYWatchSignals.shared.enter(new, author: item.author.uid)
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !feed.offlinePlayback, currentID == new else { return }
-            await bridge.reportWatch(item, preID: old, preSeen: seen)
+            await bridge.reportWatch(item, preID: fromAsk ? nil : old, preSeen: seen)
         }
     }
 
@@ -669,13 +719,13 @@ extension DYRecommendFeedHost {
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" { return }
         #endif
-        guard let id = currentID, feed.items.contains(where: { $0.id == id }) else { return }
+        guard let id = currentID, !id.hasPrefix(DYFeedAsk.prefix), feed.items.contains(where: { $0.id == id }) else { return }
         var positions = resume
         if DDNowPlaying.id == id, DDNowPlaying.time.isFinite {
             positions[id] = max(0, DDNowPlaying.time)
         }
         feed.noteCurrent(id, positions: positions)   // 切换界面模式后另一套根视图接手（main f76e636）
-        DYFeedSession(items: feed.items, currentID: id, positions: positions).saveInBackground()
+        DYFeedSession(items: feed.items.filter { !$0.isAsk }, currentID: id, positions: positions).saveInBackground()
     }
 
     func showToast(_ s: String) { feed.showToast(s) }

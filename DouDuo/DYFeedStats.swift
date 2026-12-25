@@ -22,7 +22,7 @@ struct DYFeedRow: Codable, Equatable {
     var r: Double?
     /// 看之前猜的喜好分
     var s: Double
-    /// like / collect / follow / comment / dislike
+    /// like / collect / follow / comment / dislike，提问页：asked 问过 / good / soso / bad
     var a: [String] = []
     /// 短视频优先开到几、是不是播完自动切走的（不是手动划）、打分规则第几版
     var m = 0
@@ -43,6 +43,11 @@ struct DYFeedRow: Codable, Equatable {
     var y: [Double]?
     /// 自动连播开着没有（x 是这条是不是自动切走的）
     var z: Bool?
+    // 173 起
+    /// 不感兴趣时选的原因（DYDislikeReason.label），没选是空的
+    var b: [String]?
+    /// 提问页：这类推得 -2 太多了 … 0 刚刚好 … 2 多来很多
+    var j: Int?
 }
 
 /// 导出的文件：每条记录 + 当时的设置和喜好，光看文件就能分析
@@ -54,6 +59,8 @@ struct DYFeedExport: Encodable {
     var settings: [String: String] = [:]
     /// 各类型的喜好：[长期喜欢多少, 看过几条]
     var taste: [String: [Double]] = [:]
+    /// 说过想多看（正）/ 少看（负）的类型
+    var wants: [String: Double] = [:]
     /// 记着多少条以前喜欢的，按类型
     var loved: [String: Int] = [:]
     /// 这次打开以后拉了多少、拿到多少
@@ -94,11 +101,40 @@ struct DYFeedSummary: Equatable {
         return (Double(sum) / Double(rows.count - 19), most)
     }
 
+    /// 提问页问了几次、答了几次，各选项几次
+    struct Asked: Equatable { var asked = 0, answered = 0, good = 0, soso = 0, bad = 0, less = 0, right = 0, more = 0 }
+    static func asked(_ rows: [DYFeedRow]) -> Asked {
+        var out = Asked()
+        for x in rows where x.a.contains("asked") {
+            out.asked += 1
+            let felt = !Set(x.a).isDisjoint(with: ["good", "soso", "bad"])
+            if felt || x.j != nil { out.answered += 1 }
+            if x.a.contains("good") { out.good += 1 }
+            if x.a.contains("soso") { out.soso += 1 }
+            if x.a.contains("bad") { out.bad += 1 }
+            if let j = x.j { if j < 0 { out.less += 1 } else if j > 0 { out.more += 1 } else { out.right += 1 } }
+        }
+        return out
+    }
+
+    /// 不感兴趣都是因为什么，多的在前
+    static func reasons(_ rows: [DYFeedRow]) -> [(name: String, count: Int)] {
+        var n: [String: Int] = [:]
+        for x in rows where x.a.contains("dislike") {
+            let picked = x.b ?? []
+            for label in picked.isEmpty ? ["没说原因"] : picked { n[picked.isEmpty ? label : DYDislikeReason.name(label), default: 0] += 1 }
+        }
+        return n.map { (name: $0.key, count: $0.value) }.sorted { ($1.count, $0.name) < ($0.count, $1.name) }
+    }
+
     /// 随便拿一条喜欢的和一条不喜欢的，喜欢的那条分数更高的机会：0.5 = 瞎猜，1 = 全猜对。太少的时候不算
     static func hitRate(_ rows: [DYFeedRow], least: Int = 15) -> Double? {
         let list: [(s: Double, good: Bool)] = rows.compactMap { x in
-            if x.a.contains("dislike") { return (x.s, false) }
-            if !Set(x.a).isDisjoint(with: ["like", "collect", "follow"]) { return (x.s, true) }
+            let acts = Set(x.a)
+            // 亲口说的最算数
+            if acts.contains("good") { return (x.s, true) }
+            if !acts.isDisjoint(with: ["dislike", "bad"]) { return (x.s, false) }
+            if !acts.isDisjoint(with: ["like", "collect", "follow"]) { return (x.s, true) }
             guard let r = x.r, r != 0 else { return nil }
             return (x.s, r > 0)
         }.sorted { $0.s < $1.s }
@@ -123,7 +159,7 @@ final class DYFeedStatsStore: @unchecked Sendable {
     static let notes = [
         "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐", "o": "来源 web/related/follow/creator", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
         "c": "分类，大到小", "h": "话题", "u": "作者代号", "d": "时长秒", "p": "看了几秒", "f": "放到过结尾", "r": "和差不多长的比看得多还是少 -1…1", "s": "看之前猜的喜好分",
-        "a": "动作", "m": "短视频优先几成", "x": "自动连播切走的", "v": "打分规则第几版", "w": "挑中时的分：喜好, 质量, 长短, 好久没出现, 相近, 重复扣分", "q": "相关视频照着哪类找的，old 开头是以前喜欢的",
+        "a": "动作；asked 问过，good/soso/bad 是回答", "b": "不感兴趣的原因", "j": "这类推得 -2 太多 … 0 刚好 … 2 想多看很多", "m": "短视频优先几成", "x": "自动连播切走的", "v": "打分规则第几版", "w": "挑中时的分：喜好, 质量, 长短, 好久没出现, 相近, 重复扣分", "q": "相关视频照着哪类找的，old 开头是以前喜欢的",
         "g": "同小类隔了几条，-1 三十条内没有", "l": "当时候选里各大类几条", "n": "看了几次", "y": "点赞 log10, 发布天数, 竖屏", "z": "自动连播开着"]
     private let queue = DispatchQueue(label: "douduo.feed.stats", qos: .utility)
 

@@ -23,6 +23,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYCommentPlayback.key) private var commentPlayback = DYCommentPlayback.defaultMode
     @AppStorage(DYFeedSource.key) private var feedSource = DYFeedSource.defaultSource
     @AppStorage(DYShortMixLevel.key) private var shortMix = DYShortMixLevel.defaultLevel
+    @AppStorage(DYFeedAsk.Rate.key) private var askRate = DYFeedAsk.Rate.defaultRate
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
@@ -230,6 +231,15 @@ struct DYSettingsScreen: View {
                                      subtitle: "看看推荐得准不准，可以导出") { EmptyView() }
                     }
                     .accessibilityIdentifier("settings.feedStats")
+                    if feedSource == .local {
+                        DDSettingRow(icon: "questionmark.bubble.fill", tint: DDSettingTint.blue, title: "刷推荐时问一问", subtitle: askRate.detail) {
+                            Picker("刷推荐时问一问", selection: $askRate) {
+                                ForEach(DYFeedAsk.Rate.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.feedAsk")
+                        }
+                    }
                     DDSettingRow(icon: "sparkles.tv", tint: DDSettingTint.blue, title: "推荐跟着观看调整",
                                  subtitle: DYWatchReportStatus.shared.text.isEmpty ? "看完、点赞的会告诉抖音" : DYWatchReportStatus.shared.text) { EmptyView() }
                     DDSettingRow(icon: "rectangle.stack.badge.plus", tint: DDSettingTint.blue, title: feedSource == .local ? "短视频优先" : "混入短视频",

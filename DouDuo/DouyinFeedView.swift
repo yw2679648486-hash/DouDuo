@@ -1922,6 +1922,8 @@ final class DYFeedModel: ObservableObject {
     @Published var liked: Set<String> = []
     @Published var collected: Set<String> = []
     @Published var toast: String?
+    /// 点了「不感兴趣」、正在问是哪方面的那一条
+    @Published var disliking: DYAweme?
     /// 是否已登录抖音（登录后推荐流才按账号个性化，点赞/收藏才能进账号）
     @Published var isLoggedIn = false
     private var hasMore = true
@@ -1994,11 +1996,27 @@ final class DYFeedModel: ObservableObject {
         _ = place(n)
     }
 
+    /// 已经排在后面、但刚说了不想看的，拿掉；全都是就先不动，免得划不动
+    func drop(after index: Int, _ bad: (DYAweme) -> Bool) {
+        let later = Array(items.dropFirst(index + 1)), out = later.filter(bad)
+        guard !out.isEmpty, out.count < later.count else { return }
+        plan?.unplaced(out)
+        items = Array(items.prefix(index + 1)) + later.filter { !bad($0) }
+    }
+
+    /// 拿掉后面的提问页（DYFeedAsk，编号以 ask: 开头）。返回有没有拿掉
+    @discardableResult
+    func dropAsk(after index: Int) -> Bool {
+        guard items.dropFirst(index + 1).contains(where: { $0.id.hasPrefix("ask:") }) else { return false }
+        items = Array(items.prefix(index + 1)) + items.dropFirst(index + 1).filter { !$0.id.hasPrefix("ask:") }
+        return true
+    }
+
     /// 喜好刚变：当前条后面留两条（已经缓冲好了），再往后的重新挑
     func replan(after index: Int) {
         let keep = index + 3
         guard let plan, !offlinePlayback, items.count > keep else { return }
-        let later = Array(items[keep...])
+        let later = items[keep...].filter { !$0.id.hasPrefix("ask:") }
         items.removeSubrange(keep...)
         plan.unplaced(later)
         pool = later + pool
@@ -2098,7 +2116,7 @@ final class DYFeedModel: ObservableObject {
     func remix(after index: Int?, keepAll: Bool = false) {
         let keep = (index ?? -1) + 1
         guard keep <= items.count else { return }
-        let upcoming = Array(items[keep...])
+        let upcoming = items[keep...].filter { !$0.id.hasPrefix("ask:") }
         items.removeSubrange(keep...)
         pool = upcoming + pool
         mixCredit = 1 - Self.portraitTarget
@@ -2603,7 +2621,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// - 平放/外屏：视频铺满；够宽时评论从右侧滑出（视频缩窄），窄屏走底部 sheet
     /// - 半折叠：视频自动缩到一多半，另一半常驻评论（宽>高→左右分；高>宽→上下分）
     /// 右侧评论栏宽度（没有右侧栏 = 0）；布局和顶栏共用同一算法
-    private var commentItem: DYAweme? { tab == .follow ? followCommentItem : (current?.live == nil ? current : nil) }
+    private var commentItem: DYAweme? { tab == .follow ? followCommentItem : (current?.live == nil && current?.isAsk != true ? current : nil) }
 
     private var horizontalCommentStatus: Bool {
         (bookFoldComments || (duoLandscapeWindow && showComments))
@@ -3356,7 +3374,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 // 四种界面共用同一个分页器（含「更快」收尾），见 DYFeedPager.swift
                 DYFeedPager(items: feed.items, currentID: $currentID, scrollID: $scrollID,
                             userScrolling: $userScrolling, scrollEndTask: $scrollEndTask) { item, isCurrentItem in
-                    if let live = item.live {
+                    if item.isAsk {
+                        DYFeedAskPage(id: item.id, insets: insets) { askAnswered(item.id) }
+                    } else if let live = item.live {
                         DYFeedLivePage(item: item, live: live,
                                        isCurrent: isCurrentItem && web == nil && tab == .recommend && !overlayOpen && !showSettings,
                                        insets: insets, onEnter: { enterFeedLive($0) },
@@ -3906,7 +3926,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         max(DYDuoMetrics.windowSafeTop, DYDuoMetrics.isDuoHardware ? 0 : contentTopInset, 8)
     }
 
-    private var commentAweme: DYAweme? { (tab == .follow ? visibleVideo : (current?.live == nil ? current : nil)) ?? captionItem }
+    private var commentAweme: DYAweme? { (tab == .follow ? visibleVideo : (current?.live == nil && current?.isAsk != true ? current : nil)) ?? captionItem }
     private var horizontalCommentStatus: Bool {
         (bookFoldComments || (duoLandscapeWindow && showComments))
             && !showSearch && authorTarget == nil && tab != .live && commentAweme != nil
@@ -4602,7 +4622,9 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                 DYFeedPager(items: feed.items, currentID: $currentID, scrollID: $scrollID,
                             userScrolling: $userScrolling, scrollEndTask: $scrollEndTask,
                             pageAxes: [.horizontal, .vertical]) { item, isCurrentItem in
-                    if let live = item.live {
+                    if item.isAsk {
+                        DYFeedAskPage(id: item.id, insets: insets) { askAnswered(item.id) }
+                    } else if let live = item.live {
                         DYFeedLivePage(item: item, live: live,
                                        isCurrent: audible && isCurrentItem && web == nil && !overlayOpen && !showSettings,
                                        insets: insets, onEnter: { enterFeedLive($0) },
