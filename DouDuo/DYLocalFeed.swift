@@ -481,7 +481,7 @@ final class DYLocalFeed: DYFeedPlanner {
                 since = 0
                 continue
             }
-            if pictureMix != .off, albums.isEmpty, since >= 40, let c = dull.first {
+            if pictureMix != .off, albums.isEmpty, since >= 40, existing.count + picks.count >= 40, let c = dull.first {
                 kinds[c.item.id] = "retry"
                 explain(c.item, c.liking)
                 picks.append(c.item)

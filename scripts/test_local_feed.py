@@ -403,6 +403,9 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     check((3...14).contains(placed3[3]) && placed3[1] >= 3, "条条划走：不喜欢的种类会拿掉，隔很久再试一条，不会永远没有")
     let gapsH = hater.list.enumerated().filter { $0.element.isPicture }.map(\.offset)
     check(zip(gapsH, gapsH.dropFirst()).suffix(1).allSatisfy { $1 - $0 >= 19 }, "越往后隔得越久")
+    uid = "PIChater"
+    let early = hater.feed.arrange((0..<9).map { make("o\($0)", ["类\($0)", "小\($0)"], 30) } + [pic("bad", ks[1].1, ks[1].2)], after: [], count: 8, now: t0.addingTimeInterval(2400), level: .normal, mix: .auto, seen: { _ in false }, allow: all)
+    check(!early.prefix(8).contains(where: \.isPicture), "刚打开不会拿不爱看的图文来试")
     let vids = otaku.list.filter { !$0.isPicture }
     check(vids.count >= 80 && Set(vids.suffix(40).map { DYTaste.typeKey($0)! }).count >= 15, "视频照常放，种类没变少")
     uid = "PICotaku"
