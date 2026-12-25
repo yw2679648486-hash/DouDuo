@@ -1,7 +1,14 @@
 import SwiftUI
 
 @main struct ProbeApp: App {
-    var body: some Scene { WindowGroup { Shot() } }
+    var body: some Scene { WindowGroup {
+        switch ProcessInfo.processInfo.environment["SCENE"] ?? "" {
+        case "bar": BarScene()
+        case "key1": KeyScene(ignores: true)
+        case "key2": KeyScene(ignores: false)
+        default: Shot()
+        }
+    } }
 }
 
 struct Backdrop: View {
@@ -14,7 +21,7 @@ struct Backdrop: View {
                 while x < s.width { c.fill(Path(CGRect(x: x, y: y, width: 23, height: 17)), with: .color(colors[(i * 3 + j) % colors.count])); x += 23; j += 1 }
                 y += 17; i += 1
             }
-        }.ignoresSafeArea()
+        }.ignoresSafeArea(.container)
     }
 }
 

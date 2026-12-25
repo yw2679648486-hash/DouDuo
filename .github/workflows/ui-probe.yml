@@ -28,9 +28,14 @@ jobs:
           U=$(xcrun simctl create probe "$DT" "$RT")
           xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
           xcrun simctl install "$U" P.app
-          xcrun simctl launch "$U" t.probe
-          sleep 12
-          xcrun simctl io "$U" screenshot out/glass.png
+          shot() { xcrun simctl io "$U" screenshot "out/$1.png"; }
+          go() { xcrun simctl terminate "$U" t.probe || true; SIMCTL_CHILD_SCENE="$1" xcrun simctl launch "$U" t.probe; }
+          go glass; sleep 12; shot glass
+          go bar; sleep 4; shot bar0; sleep 5; shot bar1
+          xcrun simctl spawn "$U" defaults write t.probe bars -float 0.5
+          go bar; sleep 4; shot bar50
+          go key1; sleep 7; shot key1
+          go key2; sleep 6; shot key2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
