@@ -41,9 +41,9 @@ final class DYWatchSignals {
         }
     }
 
-    struct Left: Equatable { var finished: Bool; var position: Double; var played = 0.0 }
+    struct Left: Equatable { var finished: Bool; var position: Double; var played = 0.0; var auto = false }
 
-    private struct Watch { var author = "", played = 0.0, position = 0.0, finished = false }
+    private struct Watch { var author = "", played = 0.0, position = 0.0, finished = false; var auto: Date? }
     private var watches: [String: Watch] = [:]
     private(set) var prefer = Prefer()
     /// 这次打开以后推荐一共给过多少条
@@ -77,11 +77,18 @@ final class DYWatchSignals {
     func like(_ id: String, author: String?) { Prefer.add(id, author ?? "", to: &prefer.like) }
 
     /// 划走了：看满 30 秒 / 1 分钟的记下来。没播过的返回 nil
-    func leave(_ id: String) -> Left? {
+    func leave(_ id: String, now: Date = Date()) -> Left? {
         guard let w = watches.removeValue(forKey: id) else { return nil }
         if w.played >= 30 { Prefer.add(id, w.author, to: &prefer.halfMin) }
         if w.played >= 60 { Prefer.add(id, w.author, to: &prefer.min) }
-        return Left(finished: w.finished, position: w.position, played: w.played)
+        return Left(finished: w.finished, position: w.position, played: w.played,
+                    auto: w.auto.map { now.timeIntervalSince($0) < 3 } ?? false)
+    }
+
+    /// 播完自动切下一条时先说一声：不是手动划走的。切换没成功、过后又自己划的不算
+    func autoNext(_ id: String?, now: Date = Date()) {
+        guard let id, watches[id] != nil else { return }
+        watches[id]!.auto = now
     }
 
     /// 拉推荐时取走；没拉到要用 putBack 放回来

@@ -1754,7 +1754,11 @@ struct DYListPlayer: View {
             return
         }
         guard let i = playback.items.firstIndex(where: { $0.id == id }) else { return }
-        if i + 1 < playback.items.count { advance(from: id, to: playback.items[i + 1].id); return }
+        if i + 1 < playback.items.count {
+            DYWatchSignals.shared.autoNext(id)
+            advance(from: id, to: playback.items[i + 1].id)
+            return
+        }
         guard let loadMore, !playback.loadingMore else { return }
         playback.loadingMore = true
         Task {
@@ -1762,6 +1766,7 @@ struct DYListPlayer: View {
             playback.mergeIncoming(more, prepend: false)
             playback.loadingMore = false
             if let j = playback.items.firstIndex(where: { $0.id == id }), j + 1 < playback.items.count {
+                DYWatchSignals.shared.autoNext(id)
                 advance(from: id, to: playback.items[j + 1].id)
             }
         }

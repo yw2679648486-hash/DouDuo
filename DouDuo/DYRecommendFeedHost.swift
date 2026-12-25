@@ -468,11 +468,13 @@ extension DYRecommendFeedHost {
                 showToast("离线视频已播完")
             }
         } else if let next = nextAutoItem(after: i) {
+            DYWatchSignals.shared.autoNext(id)
             advance(from: id, to: next.id)
         } else {
             Task {
                 await feed.loadMore(bridge)
                 if currentID == id, let j = currentIndex, let next = nextAutoItem(after: j) {
+                    DYWatchSignals.shared.autoNext(id)
                     advance(from: id, to: next.id)
                 }
             }
@@ -498,7 +500,10 @@ extension DYRecommendFeedHost {
     func pipSettle(_ id: String, _ seconds: Double) {
         guard feed.items.contains(where: { $0.id == id }) else { return }
         if seconds > 1 { resume[id] = seconds }
-        if currentID != id { currentID = id; scrollID = id }
+        if currentID != id {
+            DYWatchSignals.shared.autoNext(currentID)
+            currentID = id; scrollID = id
+        }
     }
 
     /// 「信息」入口红点 = 互动通知未读 + 私信会话未读（与信息页列表同口径）。

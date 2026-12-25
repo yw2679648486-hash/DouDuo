@@ -112,14 +112,14 @@ final class DYLocalFeed: DYFeedPlanner {
     // MARK: 学（不管现在用哪种推荐都学，切过来就能用）
 
     /// feed：在推荐页看的才进统计，搜索、主页里点开的只学喜好
-    func watched(_ a: DYAweme, played: Double, finished: Bool, feed: Bool = false, now: Date = Date()) {
+    func watched(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, feed: Bool = false, now: Date = Date()) {
         ensureScope()
         let score = taste.score(a, now: now)
-        guard let r = taste.watch(a, played: played, finished: finished, now: now) else { return }
-        if feed { record(a, score: score, played: played, finished: finished, r: r, now: now) }
+        guard let r = taste.watch(a, played: played, finished: finished, auto: auto, now: now) else { return }
+        if feed { record(a, score: score, played: played, finished: finished, auto: auto, r: r, now: now) }
         // 比平时看得都多、或刚出来就划走：后面排好的重新挑
-        noteChange(strong: abs(r) >= 0.7)
-        DYLiveModel.log("DDTASTE watch \(a.id) \(String(format: "%.0f/%.0f", played, a.duration)) r=\(String(format: "%.2f", r)) \(a.categories?.joined(separator: "/") ?? "-")")
+        noteChange(strong: abs(r) * (auto ? DYTaste.autoWeight : 1) >= 0.7)
+        DYLiveModel.log("DDTASTE watch\(auto ? "(auto)" : "") \(a.id) \(String(format: "%.0f/%.0f", played, a.duration)) r=\(String(format: "%.2f", r)) \(a.categories?.joined(separator: "/") ?? "-")")
     }
 
     func act(_ a: DYAweme?, _ action: DYTaste.Action, played: Double = 0, now: Date = Date()) {
@@ -160,7 +160,7 @@ final class DYLocalFeed: DYFeedPlanner {
         pending[id] = p
     }
 
-    private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, r: Double?, now: Date) {
+    private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, auto: Bool = false, r: Double?, now: Date) {
         let early = pending.removeValue(forKey: a.id)
         var acts = early?.acts ?? []
         if let uid = a.author.uid, let at = justFollowed.removeValue(forKey: uid), now.timeIntervalSince(at) < 600 { acts.append("follow") }
@@ -168,6 +168,7 @@ final class DYLocalFeed: DYFeedPlanner {
             var row = recentRows[i].row
             row.p = ((row.p + played) * 10).rounded() / 10
             row.f = row.f || finished
+            row.x = row.x && auto
             row.r = [row.r, r].compactMap { $0 }.max()
             row.a += acts.filter { !row.a.contains($0) }
             recentRows[i].row = row
@@ -187,7 +188,7 @@ final class DYLocalFeed: DYFeedPlanner {
         row.u = Self.code(a.author.uid ?? "")
         row.a = acts
         row.m = DYShortMixLevel.current.perTen
-        row.x = UserDefaults.standard.bool(forKey: DYLaunchAutoNext.autoNextKey)
+        row.x = auto
         row.v = Self.tuning
         recentRows.append((a.id, row))
         if recentRows.count > 60 { recentRows.removeFirst() }

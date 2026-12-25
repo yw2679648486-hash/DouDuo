@@ -31,6 +31,8 @@ struct DYTaste: Codable, Equatable {
     static let longHalf: TimeInterval = 14 * 86400
     static let shortHalf: TimeInterval = 40 * 60
     static let keep = 900
+    /// 播完自动连播切走的：没有动手选，喜好只按七成调
+    static let autoWeight = 0.7
 
     private(set) var stats: [String: Stat] = [:]
     private(set) var creators: [String: Creator] = [:]
@@ -57,7 +59,7 @@ struct DYTaste: Codable, Equatable {
 
     /// 从一条视频离开。返回 -1（比平时划走得都快）到 1（比平时看得都多）；不该算的返回 nil
     @discardableResult
-    mutating func watch(_ a: DYAweme, played: Double, finished: Bool, now: Date = Date()) -> Double? {
+    mutating func watch(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, now: Date = Date()) -> Double? {
         guard a.live == nil, a.isAd != true, a.images.isEmpty, a.duration > 0, played.isFinite, played >= 0.3 else { return nil }
         var part = min(played / a.duration, 2)
         if finished { part = max(part, 1) }
@@ -70,7 +72,7 @@ struct DYTaste: Codable, Equatable {
         fractions[b].append(part)
         if fractions[b].count > 40 { fractions[b].removeFirst() }
         watched += 1
-        learn(a, r, now: now)
+        learn(a, r, weight: auto ? Self.autoWeight : 1, now: now)
         return r
     }
 
@@ -114,8 +116,9 @@ struct DYTaste: Codable, Equatable {
         guard let key else { return }
         var s = decayed(key, now)
         // 越近的越算数：长期大约看最近 30 次，刚刚大约看最近 6 次，不然看得多了口味就改不动了
-        s.ls = s.ls * 0.97 + r * w; s.ln = s.ln * 0.97 + w
-        if short { s.ss = s.ss * 0.84 + r * w; s.sn = s.sn * 0.84 + w }
+        let l = pow(0.97, w), q = pow(0.84, w)
+        s.ls = s.ls * l + r * w; s.ln = s.ln * l + w
+        if short { s.ss = s.ss * q + r * w; s.sn = s.sn * q + w }
         stats[key] = s
     }
 

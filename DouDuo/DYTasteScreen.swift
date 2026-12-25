@@ -14,7 +14,7 @@ struct DYTasteScreen: View {
                 LabeledContent("学习进度", value: local.learned)
                 if !local.status.isEmpty { Text(local.status).font(.subheadline).foregroundStyle(.secondary) }
             } footer: {
-                Text("看得比平时多、点赞、收藏、关注、点开评论会加分，刚出来就划走、标「不感兴趣」会减分。记录只存在这台手机上，每个账号分开。")
+                Text("看得比平时多、点赞、收藏、关注、点开评论会加分，刚出来就划走、标「不感兴趣」会减分。播完自动连播切走的，影响小一些。记录只存在这台手机上，每个账号分开。")
             }
             if !liked.isEmpty { Section("比较喜欢") { ForEach(liked) { row($0) } } }
             if !disliked.isEmpty { Section("不太喜欢") { ForEach(disliked) { row($0) } } }

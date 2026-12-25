@@ -20,7 +20,6 @@ protocol ObservableObject: AnyObject {}
 enum DYVideoFit { static let preferenceKey = "fit" }
 enum DYLiveModel { static func log(_ s: String) {} }
 enum DYListKind { case like, collect }
-enum DYLaunchAutoNext { static let autoNextKey = "douyin_autoplay_v1" }
 private extension Double { func clamped(_ lo: Double, _ hi: Double) -> Double { min(max(self, lo), hi) } }
 struct Fail: Error {}
 typealias Page = (items: [DYAweme], cursor: String, hasMore: Bool)
@@ -83,6 +82,11 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     for i in 0..<60 { auto.watch(make("a\(i)", [["萌宠", "宠物猫"], ["影视", "剪辑"]][i % 2], 20), played: 20, finished: true, now: at(Double(i))) }
     let r = auto.watch(make("aa", ["萌宠", "宠物猫"], 20), played: 20, finished: true, now: at(60))!
     check(abs(r) < 0.15, "开着自动连播条条放完：不当成条条喜欢")
+    var hand = DYTaste(), self2 = DYTaste()
+    hand.watch(make("a", cat, 20), played: 20, finished: true, now: t0); self2.watch(make("a", cat, 20), played: 20, finished: true, auto: true, now: t0)
+    let hs = hand.score(make("x", cat), now: t0), as2 = self2.score(make("x", cat), now: t0)
+    print("  看完一条后同类加分：手动划走 \(String(format: "%.3f", hs))，自动连播切走 \(String(format: "%.3f", as2))，是手动的 \(Int(as2 / hs * 100))%")
+    check(as2 > 0 && as2 < hs * 0.9 && as2 > hs * 0.65, "自动连播切走的，喜好调得小一点，但不会小很多")
     var act = DYTaste(); act.act(make("a", cat, by: "me"), .like, now: t0)
     let s0 = act.score(make("x", cat), now: t0), s1 = act.score(make("x", cat), now: at(180)), s2 = act.score(make("x", cat), now: at(28 * 1440))
     check(s0 > s1 && s1 > s2 && s2 > 0, "刚点的赞影响最大，慢慢淡下去")
@@ -280,7 +284,7 @@ def has(ok, m):
     print(("PASS " if ok else "FAIL ") + m); bad |= not ok
 h, lc, w, x, s, a, more, sig = (read(n) for n in ("DYRecommendFeedHost.swift", "DYFeedLifecycle.swift", "DYWatchSync.swift", "DouyinExtras.swift", "DYSettingsScreen.swift", "DouDuoApp.swift", "DouyinBridge+More.swift", "DYWatchSignals.swift"))
 has("DYFeedModel.planner = DYLocalFeed.shared" in a, "启动时接上")
-has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, feed: feed)" in w and "played: w.played" in sig, "看了多久接上")
+has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, auto: left.auto, feed: feed)" in w and "played: w.played" in sig, "看了多久接上")
 has("DYLocalFeed.shared.act(item, .like)" in x and ".collect)" in f and "act(disliked, .dislike, played: DYWatchSignals.shared.played(id))" in h and "act(host.current, .comment)" in lc and "if follow { DYLocalFeed.shared.followed(uid) }" in more, "点赞、收藏、不感兴趣、看评论、关注都接上")
 fc = h[h.index("func focusCurrent()"):h.index("func planAhead()")]
 has("guard feed.plan == nil else { Task { await planAhead() }; return }" in fc, "先起播、记完上一条再挑后面的")
@@ -288,6 +292,7 @@ has("DYLocalFeed.shared.save()" in lc, "退到后台时存盘")
 has("(Array.isArray(a.video_tag) ? a.video_tag : []).filter(Boolean)" in f, "取抖音的分类")
 has('Picker("推荐来源", selection: $feedSource)' in s and "DYTasteScreen()" in s, "设置里能切换、能看喜好")
 has("}, feed: true)" in h and w.count("feed: true") == 0, "只有推荐页的进统计")
+has(h.count("DYWatchSignals.shared.autoNext(") == 3 and x.count("DYWatchSignals.shared.autoNext(id)\n") == 2, "播完自动切、小窗连播切走的都打了记号")
 has("DYFeedStatsScreen()" in s, "设置里能看统计")
 src = read("DYTaste.swift") + read("DYLocalFeed.swift") + read("DYFeedStats.swift") + read("DYFeedStatsScreen.swift")
 has("http" not in src and "'POST'" not in src and "URLSession" not in src, "喜好只存本机，不往外发")

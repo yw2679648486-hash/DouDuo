@@ -24,7 +24,7 @@ struct DYFeedRow: Codable, Equatable {
     var s: Double
     /// like / collect / follow / comment / dislike
     var a: [String] = []
-    /// 短视频优先开到几、是不是开着自动连播、打分规则第几版
+    /// 短视频优先开到几、是不是播完自动切走的（不是手动划）、打分规则第几版
     var m = 0
     var x = false
     var v = 0

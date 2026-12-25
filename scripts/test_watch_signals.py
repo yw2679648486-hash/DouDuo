@@ -13,6 +13,11 @@ MAIN = r'''
     }
     s.enter("a", author: "ua"); watch("a", 20)
     check(s.leave("a") == .init(finished: false, position: 20, played: 20) && s.prefer.count == 0, "只看了 20 秒：不算")
+    s.enter("n1", author: "u"); watch("n1", 5); s.finish("n1"); s.autoNext("n1")
+    s.enter("n2", author: "u"); watch("n2", 5); s.autoNext("n2", now: Date().addingTimeInterval(-10))
+    s.enter("n3", author: "u"); watch("n3", 5); s.finish("n3")
+    check(s.leave("n1")!.auto && !s.leave("n2")!.auto && !s.leave("n3")!.auto, "播完自动切走的认得出；没切成、后来自己划的算手动")
+    s.reset()
     s.enter("b", author: "ub"); watch("b", 31)
     _ = s.leave("b")
     check(s.prefer.halfMin == ["b", "ub"] && s.prefer.min.isEmpty, "看满 30 秒")
