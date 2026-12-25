@@ -528,7 +528,10 @@ extension DYRecommendFeedHost {
     /// 评论区开着时跳过直播间：直播没有评论，切过去评论区会空着
     private func nextAutoItem(after i: Int) -> DYAweme? {
         let rest = feed.items.dropFirst(i + 1)
-        return DYCommentPlayback.isOpen ? rest.first { $0.live == nil } : rest.first
+        // 锁屏、在后台听的时候：图文没有声音内容可放，也不会自己翻，跳过
+        let away = UIApplication.shared.applicationState != .active
+        guard DYCommentPlayback.isOpen || away else { return rest.first }
+        return rest.first { (!DYCommentPlayback.isOpen || $0.live == nil) && (!away || $0.images.isEmpty) }
     }
 
     /// 画中画小窗连播（DYPiPChain）：某条之后的下一条；到尾就先补一页。离线播放不走小窗连播

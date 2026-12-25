@@ -143,6 +143,12 @@ struct DYImageGallery: View {
     var hidesIndex = false
     /// 双击点赞
     var onDoubleTap: (() -> Void)? = nil
+    /// 作品编号：记停了多久、翻了几张
+    var itemID: String? = nil
+    /// 开着自动连播时才有：一张张翻完就放下一条。没有就停在这里等人划
+    var onEnded: (() -> Void)? = nil
+    /// 自动连播时每张停几秒；只有一张的多停一会儿
+    static let stay = 3.5, stayAlone = 5.0
 
     @Environment(\.ddCoverLevel) private var coverLevel
     @StateObject private var audio = DYGalleryAudio()
@@ -157,6 +163,24 @@ struct DYImageGallery: View {
 
     private func syncAudio(url: URL?, active: Bool, muted: Bool) {
         audio.sync(url: url, active: active, muted: muted, uncovered: DDPlayback.shared.isUncovered(level: coverLevel))
+    }
+
+    /// 正在看的时候每半秒记一次；开着自动连播就顺便翻页。切到别处、被面板挡住、退到后台都不算
+    private func follow() async {
+        guard isActive else { return }
+        var at = page, stayed = 0.0
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            guard UIApplication.shared.applicationState == .active, DDPlayback.shared.isUncovered(level: coverLevel) else { continue }
+            if let itemID { DYWatchSignals.shared.look(itemID, 0.5, page: page) }
+            if page != at { at = page; stayed = 0 }
+            // 点了暂停、正在看评论或打字：不自动翻
+            guard let onEnded, !audio.userPaused, !DYCommentPlayback.holdsCurrent else { stayed = 0; continue }
+            stayed += 0.5
+            guard stayed >= (images.count > 1 ? Self.stay : Self.stayAlone) else { continue }
+            stayed = 0
+            if page + 1 < images.count { withAnimation { page += 1 }; at = page } else { onEnded() }
+        }
     }
 
     /// 横划前就把图片下好并解码好：当前页预取全部，相邻页先取前两张。
@@ -214,6 +238,7 @@ struct DYImageGallery: View {
             }
         })
         .accessibilityIdentifier("douyin.gallery")
+        .task(id: isActive ? (onEnded == nil ? 1 : 2) : 0) { await follow() }
         .onAppear {
             let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)
             DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURL?.host ?? "-") active=\(isActive) muted=\(muted) cover=\(coverLevel) uncovered=\(uncovered)")

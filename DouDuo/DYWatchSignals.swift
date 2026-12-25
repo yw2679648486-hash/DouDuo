@@ -41,9 +41,10 @@ final class DYWatchSignals {
         }
     }
 
-    struct Left: Equatable { var finished: Bool; var position: Double; var played = 0.0; var auto = false }
+    /// pages：图文翻了几张，视频是 0
+    struct Left: Equatable { var finished: Bool; var position: Double; var played = 0.0; var auto = false; var pages = 0 }
 
-    private struct Watch { var author = "", played = 0.0, position = 0.0, finished = false; var auto: Date? }
+    private struct Watch { var author = "", played = 0.0, position = 0.0, finished = false; var auto: Date?; var pages: Set<Int> = [] }
     private var watches: [String: Watch] = [:]
     private(set) var prefer = Prefer()
     /// 这次打开以后推荐一共给过多少条
@@ -64,6 +65,13 @@ final class DYWatchSignals {
         watches[id] = w
     }
 
+    /// 图文没有进度条：停在哪张、停了多久，由图集每半秒报一次
+    func look(_ id: String, _ seconds: Double, page: Int) {
+        guard watches[id] != nil else { return }
+        watches[id]!.played += seconds
+        watches[id]!.pages.insert(page)
+    }
+
     /// 放到结尾（之后循环还是切下一条都算看完）
     func finish(_ id: String) {
         guard watches[id] != nil else { return }
@@ -79,10 +87,11 @@ final class DYWatchSignals {
     /// 划走了：看满 30 秒 / 1 分钟的记下来。没播过的返回 nil
     func leave(_ id: String, now: Date = Date()) -> Left? {
         guard let w = watches.removeValue(forKey: id) else { return nil }
-        if w.played >= 30 { Prefer.add(id, w.author, to: &prefer.halfMin) }
-        if w.played >= 60 { Prefer.add(id, w.author, to: &prefer.min) }
+        // 图文不是「看满 30 秒的视频」，不拿去告诉抖音
+        if w.pages.isEmpty, w.played >= 30 { Prefer.add(id, w.author, to: &prefer.halfMin) }
+        if w.pages.isEmpty, w.played >= 60 { Prefer.add(id, w.author, to: &prefer.min) }
         return Left(finished: w.finished, position: w.position, played: w.played,
-                    auto: w.auto.map { now.timeIntervalSince($0) < 3 } ?? false)
+                    auto: w.auto.map { now.timeIntervalSince($0) < 3 } ?? false, pages: w.pages.count)
     }
 
     /// 播完自动切下一条时先说一声：不是手动划走的。切换没成功、过后又自己划的不算

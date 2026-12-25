@@ -23,6 +23,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYCommentPlayback.key) private var commentPlayback = DYCommentPlayback.defaultMode
     @AppStorage(DYFeedSource.key) private var feedSource = DYFeedSource.defaultSource
     @AppStorage(DYShortMixLevel.key) private var shortMix = DYShortMixLevel.defaultLevel
+    @AppStorage(DYPictureMix.key) private var pictureMix = DYPictureMix.defaultMix
     @AppStorage(DYFeedAsk.Rate.key) private var askRate = DYFeedAsk.Rate.defaultRate
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
@@ -250,6 +251,13 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.shortMix")
                     }
+                    DDSettingRow(icon: "photo.on.rectangle.angled", tint: DDSettingTint.blue, title: "推荐里放图文", subtitle: pictureMix.detail) {
+                        Picker("推荐里放图文", selection: $pictureMix) {
+                            ForEach(DYPictureMix.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.pictureMix")
+                    }
                     NavigationLink {
                         DYHashtagFilterScreen(currentTags: [], embedded: true)
                     } label: {
@@ -279,7 +287,9 @@ struct DYSettingsScreen: View {
                         Toggle("显示视频商品（小黄车）", isOn: $feedProduct).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.feed.product")
                     }
-                } header: { Text("推荐") }
+                } header: { Text("推荐") } footer: {
+                    Text("抖音网页推荐几乎不给图文。App 会从你关注的人、喜欢的作者和相关推荐里找，不够时用你的账号在后台搜几次图文（一天最多 \(DYLocalFeed.searchesPerDay) 次，只在用本地推荐时），抖音的搜索记录里可能会出现这些词。")
+                }
 
                 Section {
                     DDSettingRow(icon: "bell.badge.fill", tint: DDSettingTint.red, title: "应用内私信通知", subtitle: "App 内收到私信时顶部弹横幅") {

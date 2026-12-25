@@ -26,6 +26,14 @@ struct DYDislikeReason: Identifiable, Hashable {
 
     /// 内容类型，从大到小
     static func types(_ a: DYAweme) -> [DYDislikeReason] {
+        // 图文：先列这一种，再列所有图文，最后是连视频一起算的大类
+        if a.isPicture {
+            let l = DYPicture.labels(a)
+            var out: [DYDislikeReason] = [l.form, l.subject].compactMap { $0 }.map { .init(kind: .type, key: "p:" + $0, title: $0) }
+            out.append(.init(kind: .type, key: DYPicture.all, title: "所有图文"))
+            if let top = l.top { out.append(.init(kind: .type, key: "1:" + top, title: top + "（视频也算）")) }
+            return out
+        }
         let keys = DYTaste.categoryKeys(a)
         var used: Set<String> = []
         return keys.enumerated().compactMap { i, key in

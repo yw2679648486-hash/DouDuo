@@ -46,15 +46,22 @@ struct DYFeedStatsScreen: View {
                                ("相关视频", local.filter { $0.k == nil && $0.o == "related" }),
                                ("关注的人", local.filter { $0.k == nil && $0.o == "follow" }),
                                ("喜欢的作者", local.filter { $0.k == nil && $0.o == "creator" }),
+                               ("搜来的图文", local.filter { $0.k == nil && $0.o == "search" }),
                                ("没看过的类型", local.filter { $0.k == "explore" }),
                                ("相近的类型", local.filter { $0.k == "near" }),
                                ("好久没推的", local.filter { $0.k == "back" }),
                                ("划走过再试", local.filter { $0.k == "retry" })])
                     }
                 }
+                let pictures = Array(DYFeedSummary.pictures(list).prefix(8))
+                if !pictures.isEmpty {
+                    Section {
+                        table(pictures)
+                    } header: { Text("图文按种类") } footer: { Text("「看完」是每张都正常看过。") }
+                }
                 answers(list)
                 Section("按视频长短") {
-                    table([("30 秒内", list.filter { $0.d <= 30 }),
+                    table([("30 秒内", list.filter { $0.i == nil && $0.d <= 30 }),
                            ("30～90 秒", list.filter { $0.d > 30 && $0.d <= 90 }),
                            ("1 分半～3 分", list.filter { $0.d > 90 && $0.d <= 180 }),
                            ("3 分钟以上", list.filter { $0.d > 180 })])

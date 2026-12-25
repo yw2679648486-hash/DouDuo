@@ -30,6 +30,10 @@ MAIN = r'''
     _ = s.leave("d")
     check(!s.prefer.halfMin.contains("d"), "拖进度条跳过的不算看过")
     check(s.leave("zz") == nil, "没播过的没有记录")
+    s.enter("pic", author: "up"); for i in 0..<140 { s.look("pic", 0.5, page: i / 30) }
+    let lp = s.leave("pic")!
+    check(lp.played == 70 && lp.pages == 5 && !lp.finished && !s.prefer.min.contains("pic"), "图文：记停了多久、看了几张，不当成看满一分钟的视频告诉抖音")
+    s.look("gone", 0.5, page: 0); check(s.leave("gone") == nil, "不是当前条的不记")
     s.tick("never", 5); s.finish("never")
     check(s.leave("never") == nil, "不是当前条的位置不收")
     s.enter("n", author: nil); s.finish("n"); s.like("n", author: nil)

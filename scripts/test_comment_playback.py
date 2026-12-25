@@ -73,6 +73,6 @@ for name in ("DYCommentStage.swift", "DouyinDuoLayout.swift"):
         check(re.search(r"\.id\((cur|aweme)\.id\)", t[m.start():m.start() + 700]) is not None, f"{name} 每处评论面板都随视频重建")
 panel = f[f.index("struct DYCommentPanel: View {"):f.index("struct DYCommentMedia: View {")]
 check("playHold.open = onClose != nil" in panel and "playHold.open = false; playHold.busy = false" in panel, "面板开关都登记")
-check("DYCommentPlayback.isOpen ? rest.first { $0.live == nil } : rest.first" in h and h.count("nextAutoItem(after: ") == 2, "开着评论时跳过直播间")
+check("(!DYCommentPlayback.isOpen || $0.live == nil)" in h and h.count("nextAutoItem(after: ") == 2, "开着评论时跳过直播间")
 check('Picker("看评论时", selection: $commentPlayback)' in s, "设置里能选")
 sys.exit(1 if fails else 0)

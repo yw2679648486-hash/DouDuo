@@ -7,7 +7,7 @@ struct DYFeedRow: Codable, Equatable {
     var t: Int
     /// 谁挑的：web 抖音网页 / local 本地推荐
     var e: String
-    /// 从哪拿的：web / related / follow / creator
+    /// 从哪拿的：web / related / follow / creator / search（搜来的图文）
     var o: String
     /// explore 没看过的类型 / near 相近的类型 / back 好久没推的类型 / retry 以前老划走、再试一次的
     var k: String?
@@ -48,6 +48,9 @@ struct DYFeedRow: Codable, Equatable {
     var b: [String]?
     /// 提问页：这类推得 -2 太多了 … 0 刚刚好 … 2 多来很多
     var j: Int?
+    // 174 起
+    /// 图文：[看了几张, 一共几张]；视频没有。图文的 c 是 [大类, 归哪种, 另一个标签]
+    var i: [Int]?
 }
 
 /// 导出的文件：每条记录 + 当时的设置和喜好，光看文件就能分析
@@ -99,6 +102,12 @@ struct DYFeedSummary: Equatable {
             most = max(most, Dictionary(grouping: rows[i..<(i + 10)].compactMap(\.c.first)) { $0 }.values.map(\.count).max() ?? 0)
         }
         return (Double(sum) / Double(rows.count - 19), most)
+    }
+
+    /// 图文按种类分，多的在前
+    static func pictures(_ rows: [DYFeedRow]) -> [(name: String, rows: [DYFeedRow])] {
+        Dictionary(grouping: rows.filter { $0.i != nil }) { $0.c.dropFirst().first ?? DYPicture.other }
+            .map { (name: $0.key, rows: $0.value) }.sorted { ($1.rows.count, $0.name) < ($0.rows.count, $1.name) }
     }
 
     /// 提问页问了几次、答了几次，各选项几次
@@ -157,7 +166,7 @@ final class DYFeedStatsStore: @unchecked Sendable {
     static let keep = 3000
     static let maxBytes = 5_000_000
     static let notes = [
-        "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐", "o": "来源 web/related/follow/creator", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
+        "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐", "o": "来源 web/related/follow/creator/search", "i": "图文：看了几张, 共几张；这时 c 是大类, 归哪种, 另一个标签", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
         "c": "分类，大到小", "h": "话题", "u": "作者代号", "d": "时长秒", "p": "看了几秒", "f": "放到过结尾", "r": "和差不多长的比看得多还是少 -1…1", "s": "看之前猜的喜好分",
         "a": "动作；asked 问过，good/soso/bad 是回答", "b": "不感兴趣的原因", "j": "这类推得 -2 太多 … 0 刚好 … 2 想多看很多", "m": "短视频优先几成", "x": "自动连播切走的", "v": "打分规则第几版", "w": "挑中时的分：喜好, 质量, 长短, 好久没出现, 相近, 重复扣分", "q": "相关视频照着哪类找的，old 开头是以前喜欢的",
         "g": "同小类隔了几条，-1 三十条内没有", "l": "当时候选里各大类几条", "n": "看了几次", "y": "点赞 log10, 发布天数, 竖屏", "z": "自动连播开着"]

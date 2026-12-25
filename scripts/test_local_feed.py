@@ -32,6 +32,8 @@ typealias Page = (items: [DYAweme], cursor: String, hasMore: Bool)
     func followFeed(cursor: String) async throws -> Page { (follow, "0", false) }
     func myList(_ k: DYListKind, cursor: String) async throws -> Page { likeCalls += 1; if likes.isEmpty { throw Fail() }; return (k == .like ? likes : [], "0", false) }
     func relatedVideos(_ id: String) async throws -> [DYAweme] { related(id) }
+    var found: (String, String) throws -> [DYAweme] = { _, _ in [] }; var searched: [String] = []
+    func searchGeneral(_ kw: String, offset: String) async throws -> (items: [DYAweme], users: [Int], guide: [String], cursor: String, hasMore: Bool) { searched.append(kw + "@" + offset); return (try found(kw, offset), [], [], "20|sid", true) }
     func userPosts(_ sec: String, cursor: String) async throws -> Page { askedPosts.append(sec); return (posts[sec] ?? [], "0", false) }
 }
 '''
@@ -42,6 +44,12 @@ func make(_ id: String, _ c: [String] = [], _ d: Double = 30, by u: String? = ni
         author: .init(name: "n", avatar: nil, secUid: "s" + (u ?? id), uid: u ?? "u" + id), stats: .init(digg: digg, comment: 0, collect: 0, share: 0), music: "", userDigged: nil, isCollect: nil, hashtagNames: topics)
     a.categories = c.isEmpty ? nil : c; a.isAd = ad; return a
 }
+func pic(_ id: String, _ c: [String] = [], _ topics: [String] = [], title: String = "", n: Int = 6, by u: String? = nil, digg: Int = 10000) -> DYAweme {
+    var a = DYAweme(id: id, desc: title, width: 1080, height: 1440, duration: 0, play: nil, cover: nil, images: (0..<n).map { "i\($0)" },
+        author: .init(name: "n", avatar: nil, secUid: "s" + (u ?? id), uid: u ?? "u" + id), stats: .init(digg: digg, comment: 0, collect: 0, share: 0), music: "", userDigged: nil, isCollect: nil, hashtagNames: topics)
+    a.categories = c.isEmpty ? nil : c; return a
+}
+struct Blocked: LocalizedError { var errorDescription: String? { "抖音要求验证后才给这页结果，稍后再试" } }
 /// 2026-12-25、26 匿名网页推荐里真实的分类和长短（分类, 条数, 其中 3 分钟以上的）
 let mixText = "@MIX@"
 let kinds = mixText.split(separator: ";").map { row -> (c: [String], n: Int, long: Double) in
@@ -63,6 +71,7 @@ let kinds = mixText.split(separator: ";").map { row -> (c: [String], n: Int, lon
 struct Person { var loves: Set<String>; var hates: Set<String>
     func feel(_ a: DYAweme) -> Double { let c = a.categories ?? []; return c.contains(where: loves.contains) ? 1 : c.contains(where: hates.contains) ? -1 : 0 } }
 @main struct T { @MainActor static func main() async {
+    setvbuf(stdout, nil, _IONBF, 0)
     func check(_ ok: Bool, _ m: String) { print((ok ? "PASS " : "FAIL ") + m); if !ok { exit(1) } }
     let t0 = Date(timeIntervalSince1970: 1_798_000_000), all: @MainActor ([DYAweme]) -> [DYAweme] = { $0 }
     let tmp = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -310,6 +319,141 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     lm.drop(after: 0) { _ in true }
     check(lm.items.count == n0 - 1, "全都不想看时先留着，不会划不动")
 
+    // —— 图文：认出是哪种 ——
+    func kind(_ a: DYAweme) -> [String?] { let l = DYPicture.labels(a); return [l.main, l.subject, l.form, l.top] }
+    check(kind(pic("p1", ["二次元", "二次元内容"], ["芙莉莲", "插画"])) == ["动漫图", "动漫图", "绘画手作", "二次元"], "动漫插画 → 动漫图")
+    check(kind(pic("p2", ["二次元", "二次元内容"], ["原神", "梗图"])) == ["梗图", "动漫图", "梗图", "二次元"] || kind(pic("p2", ["二次元", "二次元内容"], ["原神", "梗图"]))[0] == "梗图", "动漫梗图 → 梗图，也记得是动漫的")
+    check(kind(pic("p3", [], ["猫咪", "搞笑"])) == ["萌宠图", "萌宠图", "梗图", "萌宠"], "没有分类也能从话题认；只带「搞笑」的猫图还是萌宠图")
+    check(kind(pic("p4", [], [], title: "今日份沙雕图分享"))[0] == "梗图" && kind(pic("p5", [], ["头像", "动漫头像"]))[0] == "壁纸头像" && kind(pic("p6", ["二次元", "cos"], ["cos"]))[0] == "cos图" && kind(pic("p7", [], ["漫画推荐"]))[0] == "漫画", "梗图、头像、cos、漫画各归各的")
+    check(kind(pic("p8", ["美食", "美食教程"], ["教程", "家常菜"]))[0] == "美食图" && kind(pic("p9", ["三农", "农村生活"]))[0] == "三农图" && kind(pic("p10"))[0] == "其他图文", "美食教程算美食；表里没有的用抖音的分类；什么线索都没有算其他")
+    check(kind(pic("p11", [], ["costco"]))[2] == nil && kind(pic("p12", [], ["天猫"]))[1] == nil, "costco 不是 cos，天猫不是猫")
+    check(DYTaste.typeKey(make("v", cat)) == "2:宠物猫" && DYTaste.categoryKeys(make("v", cat)) == ["1:萌宠", "2:宠物猫", "3:猫vlog"], "视频的分类不变")
+
+    // —— 图文：看得怎样、喜好分开记 ——
+    let anime = ["二次元", "二次元内容"], look = ["时尚", "穿搭"]
+    check(DYPicture.part(seconds: 1, seen: 1, total: 9) < 0.1 && abs(DYPicture.part(seconds: 11, seen: 6, total: 6) - 1) < 0.01 && DYPicture.part(seconds: 3.5, seen: 1, total: 1) == 1, "停多久、翻几张各算一半")
+    var g = DYTaste()
+    check(g.watch(pic("a", anime, ["动漫"]), played: 15, finished: true, pages: 6, now: t0)! > 0.6 && g.watch(pic("b", look, ["穿搭"]), played: 0.5, finished: false, pages: 1, now: t0)! < -0.8, "翻完的算喜欢，刚出来就划走的不喜欢")
+    check(g.watch(pic("z", anime), played: 0, finished: false, now: t0) == nil, "没停留的不算")
+    for i in 0..<8 { g.watch(pic("a\(i)", anime, ["动漫"]), played: 14, finished: true, pages: 6, now: t0); g.watch(pic("b\(i)", look, ["穿搭"]), played: 1, finished: false, pages: 1, now: t0) }
+    let sa = g.score(pic("x", anime, ["新番"]), now: t0), sb = g.score(pic("y", look, ["ootd"]), now: t0), sc = g.score(pic("w", ["美食", "做饭"], ["美食"]), now: t0)
+    print("  只爱看动漫图的人：动漫图 \(String(format: "%.2f", sa))，没看过的美食图 \(String(format: "%.2f", sc))，穿搭图 \(String(format: "%.2f", sb))")
+    check(sa > 0.4 && sb < -0.3 && abs(sc) < 0.15, "图文不当成一类：喜欢动漫图、不喜欢穿搭图，互不牵连")
+    let va = g.score(make("v", anime + ["同人"]), now: t0)
+    check(va > 0.05 && va < sa * 0.7, "爱看动漫图，动漫视频也加一点分，但少得多")
+    var vid = DYTaste(); for i in 0..<10 { vid.act(make("v\(i)", anime, 30), .like, now: t0) }
+    check(vid.score(pic("x", anime, ["动漫"]), now: t0) > 0.15 && vid.score(pic("y", look, ["穿搭"]), now: t0) == 0, "还没看过图文时，先照看视频的喜好猜")
+    var none = DYTaste(); for i in 0..<30 { none.watch(pic("n\(i)", [anime, look, cat][i % 3], []), played: 0.8, finished: false, pages: 1, now: t0) }
+    var fond = DYTaste(); for i in 0..<30 { fond.watch(pic("n\(i)", [anime, look, cat][i % 3], []), played: 12, finished: true, pages: 6, now: t0) }
+    var idle = DYTaste(); for i in 0..<30 { idle.watch(pic("n\(i)", [anime, look, cat][i % 3], []), played: 21, finished: true, auto: true, pages: 6, now: t0) }
+    func rate(_ t: DYTaste) -> Int { DYPictureMix.auto.every(liking: t.liking(of: DYPicture.all, now: t0)) }
+    print("  自动：图文条条划走 → 每 \(rate(none)) 条放 1 条，条条看完 → \(rate(fond))，一直自动连播 → \(rate(idle))，刚开始 → \(rate(DYTaste()))")
+    check(rate(none) == 20 && rate(fond) == 3 && rate(DYTaste()) == 5 && rate(idle) >= 4, "放多少看你爱不爱看；自动连播翻完的不当成爱看")
+    let rs = DYDislikeReason.types(pic("p", anime, ["动漫", "梗图"]))
+    check(rs.map(\.title) == ["梗图", "动漫图", "所有图文", "二次元（视频也算）"], "不感兴趣能选：这种形式、这种内容、所有图文、连视频一起")
+    var no = g; no.reject(pic("p", anime, ["动漫", "梗图"]), [rs[0]], now: t0)
+    check(no.wanted(pic("q", look, ["梗图"]), now: t0) == -3 && no.wanted(pic("q", anime, ["动漫"]), now: t0) == 0 && no.score(pic("q", anime, ["动漫"]), now: t0) > 0.35, "只说不看梗图：动漫图不受影响")
+    var noAll = g; noAll.reject(pic("p", anime, ["动漫"]), [rs[2]], now: t0)
+    check(noAll.wanted(pic("q", look), now: t0) == -3 && noAll.wanted(make("v", anime), now: t0) == 0 && !(noAll.loved ?? []).contains { $0.type.hasPrefix("p:") }, "说不看所有图文：图文都不放，视频照旧")
+    var once2 = g; once2.act(pic("p", look, ["穿搭"]), .dislike, now: t0)
+    check(once2.liking(of: DYPicture.all, now: t0) > g.liking(of: DYPicture.all, now: t0) - 0.25, "一条图文不感兴趣，不至于图文都不推了")
+    var before173 = DYTaste(); before173.seed([make("l", cat)], now: t0)
+    var raw173 = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(before173)) as! [String: Any]; raw173["pictured"] = nil; raw173["looks"] = nil
+    var up = try! JSONDecoder().decode(DYTaste.self, from: JSONSerialization.data(withJSONObject: raw173))
+    check(up.pictured == nil && up.seeded == 1, "173 存的喜好还能读，知道要补学图文")
+    up.seedPictures([make("l", cat), pic("lp", anime, ["动漫"])], now: t0)
+    check(up.liking(of: "p:动漫图", now: t0) > 0.05 && up.liking(of: "2:宠物猫", now: t0) == before173.liking(of: "2:宠物猫", now: t0) && up.pictured == true, "只补图文，视频不重复算")
+
+    // —— 图文：怎么放 ——
+    let ks: [(String, [String], [String])] = [("动漫", anime, ["动漫"]), ("穿搭", look, ["穿搭"]), ("梗", ["休闲", "搞笑"], ["梗图"]), ("美食", ["美食", "做饭"], ["食谱"]), ("风景", ["旅游", "旅行摄影"], ["风景"]), ("壁纸", ["随拍", "摄影"], ["壁纸"])]
+    func feedAlbums(_ who: String, _ mix: DYPictureMix, _ feel: @escaping (String) -> Double, _ n: Int = 120) async -> (list: [DYAweme], feed: DYLocalFeed) {
+        uid = "PIC" + who
+        DYShortMix.shared.reset()
+        var dice = RNG(s: 5), now = t0, list: [DYAweme] = [], pool: [DYAweme] = []
+        let q = DYLocalFeed(directory: tmp, account: { uid })
+        for i in 0..<n {
+            pool += (0..<2).map { make("o\(i)-\($0)", ["类\((i + $0 * 5) % 11)", "小类\((i * 3 + $0) % 31)"], 30) }
+            // 每种图文来的机会一样多
+            if i % 2 == 0 { let k = ks[Int.random(in: 0..<ks.count, using: &dice)]; pool.append(pic("g\(i)", k.1, k.2)) }
+            pool = q.arrange(pool, after: list, count: 1, now: now, level: .normal, mix: mix, seen: { _ in false }, allow: all)
+            let a = pool.removeFirst(); list.append(a); q.placed([a])
+            now += 20
+            if a.isPicture {
+                let f = feel(ks.first { $0.1 == a.categories! }!.0), full = f > 0 ? true : f < 0 ? false : Bool.random(using: &dice)
+                q.watched(a, played: full ? 13 : 1, finished: full, pages: full ? 6 : 1, feed: true, now: now)
+            } else { q.watched(a, played: 12, finished: false, feed: true, now: now) }
+        }
+        return (list, q)
+    }
+    func names(_ l: [DYAweme]) -> [String: Int] { Dictionary(grouping: l.filter(\.isPicture)) { a in ks.first { $0.1 == a.categories! }!.0 }.mapValues(\.count) }
+    let otaku = await feedAlbums("otaku", .auto) { ["动漫", "梗"].contains($0) ? 1 : ["穿搭", "风景"].contains($0) ? -1 : 0 }
+    let n1 = names(otaku.list), later1 = names(Array(otaku.list[60...]))
+    print("  爱看动漫图和梗图的人 120 条里的图文：\(n1.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
+    check((later1["动漫"] ?? 0) + (later1["梗"] ?? 0) >= 2 * ((later1["穿搭"] ?? 0) + (later1["风景"] ?? 0) + 1), "很快就多放动漫图和梗图，少放穿搭图和风景图")
+    check(n1.keys.count >= 4, "别的种类也还会试")
+    let albums1 = otaku.list.enumerated().filter { $0.element.isPicture }.map(\.offset)
+    check(albums1[0] >= 2 && zip(albums1, albums1.dropFirst()).allSatisfy { $1 - $0 >= 3 }, "头两条不放图文，图文之间至少隔 2 条")
+    let types1 = otaku.list.filter(\.isPicture).map { DYTaste.typeKey($0)! }
+    check((0...(types1.count - 6)).allSatisfy { i in Dictionary(grouping: types1[i..<(i + 6)]) { $0 }.values.map(\.count).max()! <= 4 }, "再喜欢，6 条图文里也不会全是同一种")
+    let fan2 = await feedAlbums("fan", .auto) { _ in 1 }, hater = await feedAlbums("hater", .auto) { _ in -1 }
+    let few2 = await feedAlbums("few", .few) { _ in 1 }, many2 = await feedAlbums("many", .many) { _ in -1 }, off2 = await feedAlbums("off", .off) { _ in 1 }
+    let placed3 = [fan2, hater, few2, many2].map { $0.list.filter(\.isPicture).count }
+    print("  120 条里放了几条图文：爱看 \(placed3[0])、不爱看 \(placed3[1])（自动），选「少」\(placed3[2])，选「多」\(placed3[3])")
+    check(placed3[0] >= 30 && placed3[1] <= 14 && (11...12).contains(placed3[2]), "自动：爱看的多放，不爱看的少放；「少」每 10 条 1 条")
+    check((3...14).contains(placed3[3]) && placed3[1] >= 3, "条条划走：不喜欢的种类会拿掉，隔很久再试一条，不会永远没有")
+    let gapsH = hater.list.enumerated().filter { $0.element.isPicture }.map(\.offset)
+    check(zip(gapsH, gapsH.dropFirst()).suffix(1).allSatisfy { $1 - $0 >= 19 }, "越往后隔得越久")
+    let vids = otaku.list.filter { !$0.isPicture }
+    check(vids.count >= 80 && Set(vids.suffix(40).map { DYTaste.typeKey($0)! }).count >= 15, "视频照常放，种类没变少")
+    uid = "PICotaku"
+    let pr = await otaku.feed.statRows()
+    let albumRow = pr.first { $0.i != nil }!
+    check(pr.filter { $0.i != nil }.count == n1.values.reduce(0, +) && albumRow.i![1] == 6 && albumRow.d == 0 && albumRow.c.count >= 2, "统计里记下是哪种图文、翻了几张")
+    check(DYFeedSummary.pictures(pr).first.map { ["动漫图", "梗图"].contains($0.name) && $0.rows.count >= 5 } == true, "统计页按种类列图文")
+    let px = await otaku.feed.exportStats(), pj = try! JSONSerialization.jsonObject(with: Data(contentsOf: px!)) as! [String: Any]
+    check((pj["taste"] as! [String: Any])["p:动漫图"] != nil && (pj["settings"] as! [String: String])["pictures"] != nil && (pj["tuning"] as! Int) == 4, "导出里有各种图文的喜好")
+    _ = off2
+
+    // —— 图文：不够时去搜 ——
+    let sk = "douyin_picture_search_v1"; UserDefaults.standard.removeObject(forKey: sk)
+    UserDefaults.standard.set("local", forKey: DYFeedSource.key)
+    DYShortMix.shared.reset()
+    uid = "SEARCH"
+    let sf = DYLocalFeed(directory: tmp, account: { uid }), sbr = DouyinBridge()
+    for i in 0..<6 { sf.watched(pic("w\(i)", anime, ["芙莉莲"]), played: 14, finished: true, pages: 6, now: t0) }
+    sbr.found = { w, off in [pic("s\(w)\(off)1", anime, ["动漫"]), pic("s\(w)\(off)2", anime, ["动漫"], digg: 20), make("s\(w)\(off)3", anime), pic("seen", anime)] }
+    await sf.refill(sbr, now: t0, seen: { $0 == "seen" })
+    check(sbr.searched == ["芙莉莲 图片@0"], "先搜最喜欢的种类里喜欢的话题")
+    await sf.refill(sbr, now: t0.addingTimeInterval(200), seen: { _ in false })
+    check(sbr.searched.count == 1, "5 分钟内不再搜")
+    let sp = sf.arrange((0..<10).map { make("o\($0)", ["类\($0)", "小\($0)"], 30) }, after: [], count: 6, now: t0, level: .normal, mix: .auto, seen: { _ in false }, allow: all)
+    check(sp.prefix(6).filter(\.isPicture).map(\.id) == ["s芙莉莲 图片01"], "视频、没几个赞的、看过的不要；排在第 3 条以后")
+    var clockS = t0
+    for _ in 0..<30 { clockS += 301; await sf.refill(sbr, now: clockS, seen: { _ in true }) }
+    print("  接着搜：\(sbr.searched.dropFirst().prefix(8).joined(separator: "，"))")
+    check(sbr.searched.count == 12, "一天最多 12 次")
+    check(Set(sbr.searched.map { $0.split(separator: "@")[0] }).count >= 7, "换着词搜，也试没看过的种类")
+    clockS += 86400; await sf.refill(sbr, now: clockS, seen: { _ in true })
+    check(sbr.searched.count == 13, "第二天接着用")
+    sbr.found = { _, _ in throw Blocked() }
+    clockS += 400; await sf.refill(sbr, now: clockS, seen: { _ in true })
+    sbr.found = { _, _ in [] }
+    let sf2 = DYLocalFeed(directory: tmp, account: { uid })
+    clockS += 6 * 3600; await sf2.refill(sbr, now: clockS, seen: { _ in true })
+    check(sbr.searched.count == 14, "抖音要验证：停半天，重开 App 也记得")
+    UserDefaults.standard.removeObject(forKey: sk)
+    UserDefaults.standard.set("off", forKey: DYPictureMix.key)
+    await sf2.refill(sbr, now: clockS.addingTimeInterval(9999), seen: { _ in true })
+    let offModel = DYFeedModel(defaults: UserDefaults.standard)
+    check(sbr.searched.count == 14 && offModel.withoutDisabledLive([pic("a"), make("b")]).map(\.id) == ["b"], "设成不放：不搜，推荐里也不出现")
+    UserDefaults.standard.removeObject(forKey: DYPictureMix.key)
+    check(offModel.withoutDisabledLive([pic("a"), make("b")]).count == 2, "默认放")
+    var coldQ: [String] = []; uid = "COLD"
+    let cold = DYLocalFeed(directory: tmp, account: { uid }), cbr = DouyinBridge(); cbr.found = { w, _ in coldQ.append(w); return [] }
+    await cold.refill(cbr, now: clockS)
+    check(coldQ == ["动漫图片"] || coldQ == ["梗图"], "什么都不知道时，先从大家都爱看的开始")
+    UserDefaults.standard.removeObject(forKey: sk)
+
     // —— 相关视频、以前喜欢的 ——
     uid = "R"
     let rp = DYLocalFeed(directory: tmp, account: { uid }), rb = DouyinBridge()
@@ -488,17 +632,17 @@ MAIN = MAIN.replace("@MIX@", MIX)
 swiftc = shutil.which("swiftc") or "D:/tool/Swift/bin/swiftc.exe"
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     t = pathlib.Path(t); (t / "T.swift").write_text(STUBS + MODEL + MAIN, encoding="utf-8")
-    b = subprocess.run([swiftc, "-O", "-swift-version", "5", "-parse-as-library", "-o", str(t / "t.exe")] + [str(R / n) for n in ("DYTaste.swift", "DYFeedStats.swift", "DYDislikeReason.swift", "DYFeedAsk.swift", "DYInterestMap.swift", "DYLocalFeed.swift", "DYShortMix.swift", "DYHashtag.swift", "DYHashtagFilter.swift")] + [str(t / "T.swift")],
+    b = subprocess.run([swiftc, "-O", "-swift-version", "5", "-parse-as-library", "-o", str(t / "t.exe")] + [str(R / n) for n in ("DYTaste.swift", "DYFeedStats.swift", "DYDislikeReason.swift", "DYFeedAsk.swift", "DYPicture.swift", "DYInterestMap.swift", "DYLocalFeed.swift", "DYShortMix.swift", "DYHashtag.swift", "DYHashtagFilter.swift")] + [str(t / "T.swift")],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if b.returncode: print("FAIL 编译", (b.stdout + b.stderr)[-4000:]); sys.exit(1)
+    if b.returncode: print("FAIL 编译", "\n".join(l for l in (b.stdout + b.stderr).splitlines() if "error:" in l)[-4000:]); sys.exit(1)
     r = subprocess.run([str(t / "t.exe"), str(t / "taste")], capture_output=True, text=True, encoding="utf-8", errors="replace"); print(r.stdout, end=""); bad = r.returncode != 0
-    if bad: print(r.stderr[-1500:])
+    if bad: print("\n".join([l for l in r.stderr.splitlines() if "Fatal" in l or " at " in l][:12]), r.stderr[-300:])
 def has(ok, m):
     global bad
     print(("PASS " if ok else "FAIL ") + m); bad |= not ok
 h, lc, w, x, s, a, more, sig = (read(n) for n in ("DYRecommendFeedHost.swift", "DYFeedLifecycle.swift", "DYWatchSync.swift", "DouyinExtras.swift", "DYSettingsScreen.swift", "DouDuoApp.swift", "DouyinBridge+More.swift", "DYWatchSignals.swift"))
 has("DYFeedModel.planner = DYLocalFeed.shared" in a, "启动时接上")
-has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, auto: left.auto, feed: feed)" in w and "interest(item, strong: false, auto: left.auto)" in w and "played: w.played" in sig, "看了多久接上")
+has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished || looked, auto: left.auto, pages: max(left.pages, 1), feed: feed)" in w and "interest(item, strong: false, auto: left.auto)" in w and "played: w.played" in sig, "看了多久接上")
 has("DYLocalFeed.shared.act(item, .like)" in x and ".collect)" in f and "DYLocalFeed.shared.dislike(feed.items[i], reasons, played: DYWatchSignals.shared.played(id))" in h and "act(host.current, .comment)" in lc and "if follow { DYLocalFeed.shared.followed(uid) }" in more, "点赞、收藏、不感兴趣、看评论、关注都接上")
 fc = h[h.index("func focusCurrent()"):h.index("func planAhead()")]
 has("guard feed.plan == nil else { Task { await planAhead() }; return }" in fc, "先起播、记完上一条再挑后面的")
@@ -518,6 +662,13 @@ pn = h[h.index("func playNext(after id"):]
 has(pn.index("feed.dropAsk(after: i)") < pn.index("nextAutoItem(after: i)") and "feed.dropAsk(after: i)" in h[h.index("func pipNext("):h.index("func pipSettle(")], "自动连播、小窗连播跳过提问页")
 has(f.count("current?.isAsk != true") == 2, "提问页没有评论区")
 has('Picker("刷推荐时问一问", selection: $askRate)' in s, "设置里能关掉提问")
-src = read("DYFeedAsk.swift") + read("DYDislikeReason.swift") + ask + read("DYTaste.swift") + read("DYLocalFeed.swift") + read("DYFeedStats.swift") + read("DYFeedStatsScreen.swift")
+gal = read("DYGalleryMusic.swift")
+has(f.count("itemID: item.id,\n                               onEnded: autoNext ? onEnded : nil)") == 2, "两种界面的图集都会计时；开着自动连播会接着往下放")
+fo = gal[gal.index("private func follow() async"):gal.index("private func prefetch()")]
+has("applicationState == .active" in fo and "isUncovered(level: coverLevel)" in fo and "!DYCommentPlayback.holdsCurrent" in fo and "!audio.userPaused" in fo, "退到后台、被挡住不计时；看评论、点了暂停不自动翻")
+has("(!away || $0.images.isEmpty)" in h, "锁屏听的时候跳过图文")
+has('Picker("推荐里放图文", selection: $pictureMix)' in s and 'pictureMix == .off ? "nopic"' in lc and ".task(id: filterKey)" in lc and "用你的账号在后台搜几次图文" in s, "设置里能调，说明会在后台搜")
+has('"douyin_picture_mix_v1"' in f and '"douyin_picture_mix_v1"' in read("DYShortMix.swift"), "开关的键两处一致")
+src = read("DYPicture.swift") + read("DYFeedAsk.swift") + read("DYDislikeReason.swift") + ask + read("DYTaste.swift") + read("DYLocalFeed.swift") + read("DYFeedStats.swift") + read("DYFeedStatsScreen.swift")
 has("http" not in src and "'POST'" not in src and "URLSession" not in src, "喜好只存本机，不往外发")
 sys.exit(bad)

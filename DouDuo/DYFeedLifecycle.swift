@@ -18,6 +18,12 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
+    @AppStorage(DYPictureMix.key) private var pictureMix = DYPictureMix.defaultMix
+
+    /// 屏蔽词和这几个开关变了，就把列表重新筛一遍
+    private var filterKey: String {
+        [blockedHashtags, feedLiveOn ? "live" : "nolive", feedAdsOn ? "ad" : "noad", pictureMix == .off ? "nopic" : "pic"].joined(separator: "|")
+    }
 
     func body(content: Content) -> some View {
         content
@@ -216,7 +222,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             Task { await host.refreshOfflineQueueIfNeeded() }
         }
         .modifier(DYOfflineAutomaticDownload(ready: host.initialized && !feed.items.isEmpty && !feed.offlinePlayback) { try await host.offlineCandidates($0) })
-        .task(id: blockedHashtags + (feedLiveOn ? "|live" : "|nolive") + (feedAdsOn ? "|ad" : "|noad")) { await host.applyHashtagFilter() }
+        .task(id: filterKey) { await host.applyHashtagFilter() }
         .onDisappear {
             live.stop()
             host.preloader.clear()

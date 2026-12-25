@@ -53,6 +53,29 @@ struct Fail: Error {}
     await m.refill(b, now: t0.addingTimeInterval(60), level: .normal)
     check(b.asked == ["s"], "照着找来的光看完不接着找，免得越刷越窄")
 
+    // 图文：单独放，按设置的间隔插进去
+    func g(_ id: String) -> DYAweme { DYAweme(id: id, duration: 0, images: ["i", "j"], play: nil, author: .init(uid: "u" + id)) }
+    let pk = DYPictureMix.key; UserDefaults.standard.set("many", forKey: pk)
+    let w = DYShortMix(), wb = DouyinBridge()
+    wb.follow = [((0..<4).map { g("g\($0)") } + [v("f1"), DYAweme(id: "gad", images: ["i"], isAd: true)], "0", false)]
+    wb.related["s"] = [v("k1"), g("h1"), g("h2")]
+    w.interest(v("s"), strong: true)
+    await w.refill(wb, now: t0, level: .normal)
+    check(w.counts["follow_pics"] == 4 && w.counts["related_pics"] == 2, "关注、相关推荐里的图文留着，广告不要")
+    let wl = w.weave(recs(12), after: [], excluding: [], level: .normal, allow: all), at = wl.indices.filter { !wl[$0].images.isEmpty }
+    check(at.first! >= 2 && zip(at, at.dropFirst()).allSatisfy { $1 - $0 >= 3 } && at.count >= 4 && wl.filter { $0.id.hasPrefix("r") }.count == 12, "用抖音网页推荐时也混图文，隔开放，推荐一条不少")
+    // 拿图文去找相关的：空手回来三次就算了，不耽误视频
+    let y = DYShortMix(), yb = DouyinBridge()
+    for i in 0..<5 { y.interest(g("p\(i)"), strong: true) }
+    y.interest(v("vid"), strong: false); yb.related["vid"] = [v("z")]
+    for i in 0..<8 { await y.refill(yb, now: t0.addingTimeInterval(Double(i) * 20), level: .normal); if i == 3 { y.interest(g("late"), strong: true) } }
+    check(yb.asked.contains("vid") && !yb.asked.contains("late") && Set(yb.asked).count == yb.asked.count, "图文找不到相关的：不重试，后面不再拿图文去找，视频照常找")
+    UserDefaults.standard.set("off", forKey: pk)
+    let u = DYShortMix(), ub = DouyinBridge(); ub.follow = [([g("g1"), v("f1")], "0", false)]
+    await u.refill(ub, now: t0, level: .normal)
+    check(u.drainPictures(9).isEmpty && !u.weave(recs(9), after: [], excluding: [], level: .normal, allow: all).contains { !$0.images.isEmpty }, "设成不放就不留")
+    UserDefaults.standard.removeObject(forKey: pk)
+
     // 屏蔽词、已在列表和候选池里的、同作者
     let n = DYShortMix(), c = DouyinBridge()
     c.follow = [([v("bad"), v("have"), v("queued"), v("same", by: "ux"), v("good")], "0", false)]

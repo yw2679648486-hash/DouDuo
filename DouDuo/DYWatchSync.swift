@@ -46,8 +46,10 @@ extension DouyinBridge {
     /// 从一条视频离开：返回这条算不算看完（≥95%，或者放到过结尾）
     func leftVideo(_ item: DYAweme?, feed: Bool = false) -> Bool {
         guard let item, item.live == nil, let left = DYWatchSignals.shared.leave(item.id) else { return false }
-        let done = left.finished || (item.duration > 0 && left.position / item.duration >= 0.95)
-        DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, auto: left.auto, feed: feed)
+        // 图文：每张都正常看过才算看完
+        let looked = item.isPicture && DYPicture.part(seconds: left.played, seen: left.pages, total: item.images.count) >= 0.9
+        let done = left.finished || looked || (item.duration > 0 && left.position / item.duration >= 0.95)
+        DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished || looked, auto: left.auto, pages: max(left.pages, 1), feed: feed)
         if done { DYShortMix.shared.interest(item, strong: false, auto: left.auto) }
         return done
     }

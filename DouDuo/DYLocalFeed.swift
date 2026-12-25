@@ -24,7 +24,7 @@ enum DYFeedSource: String, CaseIterable, Identifiable {
 final class DYLocalFeed: DYFeedPlanner {
     static let shared = DYLocalFeed()
 
-    enum Origin: String { case web, related, follow, creator }
+    enum Origin: String { case web, related, follow, creator, search }
     private struct Meta { var origin: Origin; var seed = ""; var order = 0; var at: Date; var placed = false }
 
     /// 候选最多留多少条；挑一条大约要拿几条新的来比
@@ -35,15 +35,21 @@ final class DYLocalFeed: DYFeedPlanner {
     /// 每 25 条里留 1 条给以前老是划走的类型：口味会变，不能划几次就再也看不到
     nonisolated static let retryEvery = 25
     /// 打分规则第几版：改了权重就加一，统计里才分得清改前改后
-    nonisolated static let tuning = 3
+    nonisolated static let tuning = 4
     /// 看最近几条来打散：小类最多 2 条、大类最多 3 条、相关视频最多 2 条
     nonisolated static let window = 10
     /// 照着同一条视频找来的，总共最多放几条
     nonisolated static let perSeed = 2
+    /// 候选里最多备几条图文；每放几条图文，让一条给没怎么看过的种类
+    nonisolated static let pictureKeep = 12, pictureExplore = 4
+    /// 搜图文：两次至少隔 5 分钟，一天最多 12 次；抖音要验证就停半天，免得连累自己搜东西
+    nonisolated static let searchGap: TimeInterval = 300, searchPause: TimeInterval = 12 * 3600
+    nonisolated static let searchesPerDay = 12
 
     /// 本次各来源放了几条（设置里能看到）
     private(set) var shown: [Origin: Int] = [:]
     private(set) var explored = 0
+    private(set) var pictures = 0
     private(set) var taste = DYTaste()
 
     @ObservationIgnored private var scope: String?
@@ -75,6 +81,15 @@ final class DYLocalFeed: DYFeedPlanner {
     @ObservationIgnored private var creatorAfter = Date.distantPast
     @ObservationIgnored private var seedAfter = Date.distantPast
     @ObservationIgnored private var running = false
+    // 搜来的图文：还没放进候选的、每个词翻到哪了、每种搜过几次
+    @ObservationIgnored private var searchStock: [DYAweme] = []
+    @ObservationIgnored private var creatorPictures: Set<String> = []
+    @ObservationIgnored private var searchAt: [String: String] = [:]
+    @ObservationIgnored private var searchUsed: [String: Int] = [:]
+    @ObservationIgnored private var searchKinds: [String] = []
+    @ObservationIgnored private var searchAfter = Date.distantPast
+    /// 候选里有几条图文：算「候选够不够」时不算它们
+    @ObservationIgnored private var pooledPictures = 0
     // 统计：刚记的几条（划回来再看要改同一行）、还没划走就点了赞的、刚关注的人
     @ObservationIgnored private var recentRows: [(id: String, row: DYFeedRow)] = []
     @ObservationIgnored private var pending: [String: (score: Double, acts: [String])] = [:]
@@ -101,6 +116,7 @@ final class DYLocalFeed: DYFeedPlanner {
         taste = (try? Data(contentsOf: file(s))).flatMap { try? JSONDecoder().decode(DYTaste.self, from: $0) } ?? DYTaste()
         meta = [:]; kinds = [:]; recentRows = []; pending = [:]; justFollowed = [:]; badSeeds = []
         seedShown = [:]; oldSeedAt = [:]; oldSeedUsed = []; whys = [:]; seedTypes = [:]; got = [:]; lastTypes = []; watchedTypes = []; creatorStock = []; creatorAsked = []
+        searchStock = []; creatorPictures = []; searchAt = [:]; searchUsed = [:]; searchKinds = []; searchAfter = .distantPast; pooledPictures = 0; pictures = 0
         creatorAfter = .distantPast; seedAfter = .distantPast
         owed = 20; changed = false; unsaved = 0; shown = [:]; explored = 0
     }
@@ -133,12 +149,12 @@ final class DYLocalFeed: DYFeedPlanner {
     // MARK: 学（不管现在用哪种推荐都学，切过来就能用）
 
     /// feed：在推荐页看的才进统计，搜索、主页里点开的只学喜好
-    func watched(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, feed: Bool = false, now: Date = Date()) {
+    func watched(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, pages: Int = 1, feed: Bool = false, now: Date = Date()) {
         ensureScope()
         let score = taste.score(a, now: now)
-        guard let r = taste.watch(a, played: played, finished: finished, auto: auto, tired: tired(a), now: now) else { return }
+        guard let r = taste.watch(a, played: played, finished: finished, auto: auto, tired: tired(a), pages: pages, now: now) else { return }
         if let type = DYTaste.typeKey(a) { watchedTypes = Array((watchedTypes + [type]).suffix(8)); seedTypes[a.id] = String(type.dropFirst(2)) }
-        if feed { record(a, score: score, played: played, finished: finished, auto: auto, r: r, now: now) }
+        if feed { record(a, score: score, played: played, finished: finished, auto: auto, pages: pages, r: r, now: now) }
         // 只是看得久或划得快，不去动后面已经排好的，慢慢变
         noteChange(strong: false)
         DYLiveModel.log("DDTASTE watch\(auto ? "(auto)" : "") \(a.id) \(String(format: "%.0f/%.0f", played, a.duration)) r=\(String(format: "%.2f", r)) \(a.categories?.joined(separator: "/") ?? "-")")
@@ -238,7 +254,7 @@ final class DYLocalFeed: DYFeedPlanner {
         store.append(recentRows[i].row, to: rowsFile)
     }
 
-    private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, auto: Bool = false, r: Double?, now: Date) {
+    private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, auto: Bool = false, pages: Int = 1, r: Double?, now: Date) {
         let early = pending.removeValue(forKey: a.id)
         var acts = early?.acts ?? []
         if let uid = a.author.uid, let at = justFollowed.removeValue(forKey: uid), now.timeIntervalSince(at) < 600 { acts.append("follow") }
@@ -247,6 +263,7 @@ final class DYLocalFeed: DYFeedPlanner {
             row.p = ((row.p + played) * 10).rounded() / 10
             row.f = row.f || finished
             row.x = row.x && auto
+            if a.isPicture { row.i = [max(row.i?.first ?? 1, pages), a.images.count] }
             row.n = (row.n ?? 1) + 1
             row.r = [row.r, r].compactMap { $0 }.max()
             row.a += acts.filter { !row.a.contains($0) }
@@ -256,13 +273,18 @@ final class DYLocalFeed: DYFeedPlanner {
         }
         // 上次退出时留下的几条，不知道当时是谁挑的，不记
         let mine = meta[a.id]?.placed == true
-        guard mine || !active, a.live == nil, a.isAd != true, a.images.isEmpty, a.duration > 0 else { return }
+        guard mine || !active, a.live == nil, a.isAd != true, a.isPicture || a.duration > 0 else { return }
         let from = mine ? (meta[a.id]?.origin ?? .web).rawValue : DYShortMix.shared.origin(a.id)
         func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
         var row = DYFeedRow(t: Int(now.timeIntervalSince1970 * 1000), e: mine ? "local" : "web", o: from, k: mine ? kinds[a.id] : nil,
                             d: a.duration.rounded(), p: (played * 10).rounded() / 10, f: finished, r: r.map(round2), s: round2(early?.score ?? score))
         if let last = recentRows.last?.row.t, row.t <= last { row.t = last + 1 }
         row.c = Array((a.categories ?? []).prefix(3))
+        if a.isPicture {
+            let l = DYPicture.labels(a)
+            row.i = [pages, a.images.count]
+            row.c = [l.top ?? "图文", l.main] + [l.subject, l.form].compactMap { $0 }.filter { $0 != l.main }.prefix(1)
+        }
         row.h = Array((a.hashtagNames ?? []).prefix(6))
         row.u = Self.code(a.author.uid ?? "")
         row.a = acts
@@ -316,11 +338,13 @@ final class DYLocalFeed: DYFeedPlanner {
                         "autoNext": "\(UserDefaults.standard.bool(forKey: DYLaunchAutoNext.autoNextKey))"]
         box.taste = taste.summary()
         box.wants = Dictionary(uniqueKeysWithValues: (taste.wants ?? [:]).keys.map { ($0, (taste.wanted($0) * 100).rounded() / 100) })
+        box.settings["pictures"] = DYPictureMix.current.rawValue
         box.settings["ask"] = DYFeedAsk.Rate.current.rawValue
         box.loved = Dictionary(grouping: taste.loved ?? []) { String($0.type.dropFirst(2)) }.mapValues(\.count)
         box.session = got
         for (o, n) in shown { box.session["shown_" + o.rawValue] = n }
         for (k, n) in DYShortMix.shared.counts { box.session[k] = n }
+        box.session["shown_pictures"] = pictures
         return await store.export(rowsFile, box)
     }
 
@@ -330,7 +354,7 @@ final class DYLocalFeed: DYFeedPlanner {
     /// 前面只排好 4 条：排太多，刚点的赞要十几条以后才起作用；太少又来不及预加载
     var ahead: Int { 4 }
 
-    func needsMore(_ pool: Int) -> Bool { pool < 12 || owed > 0 }
+    func needsMore(_ pool: Int) -> Bool { pool - pooledPictures < 12 || owed > 0 }
     func fetched(_ n: Int) {
         owed = max(owed - Double(n), -10)
         got["web_pages", default: 0] += 1
@@ -343,7 +367,9 @@ final class DYLocalFeed: DYFeedPlanner {
     }
 
     func placed(_ items: [DYAweme]) {
-        owed = min(owed + Self.choices * Double(items.count), 40)
+        // 图文不从网页推荐里挑，不用为它多拉
+        owed = min(owed + Self.choices * Double(items.filter { !$0.isPicture }.count), 40)
+        pictures += items.filter(\.isPicture).count
         for a in items {
             shown[meta[a.id]?.origin ?? .web, default: 0] += 1
             meta[a.id]?.placed = true
@@ -354,7 +380,8 @@ final class DYLocalFeed: DYFeedPlanner {
 
     /// 排好了又收回去重挑的，不算放过
     func unplaced(_ items: [DYAweme]) {
-        owed -= Self.choices * Double(items.count)
+        owed -= Self.choices * Double(items.filter { !$0.isPicture }.count)
+        pictures -= items.filter(\.isPicture).count
         for a in items {
             shown[meta[a.id]?.origin ?? .web, default: 0] -= 1
             meta[a.id]?.placed = false
@@ -369,14 +396,14 @@ final class DYLocalFeed: DYFeedPlanner {
 
     /// 候选池重新排：最前面 count 条是挑好的，后面按分数排，分数太低的扔掉
     func arrange(_ pool: [DYAweme], after existing: [DYAweme], count: Int, now: Date, level: DYShortMixLevel,
-                 seen: (String) -> Bool = DYFeedModel.isSeen, allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme] {
+                 mix pictureMix: DYPictureMix = .current, seen: (String) -> Bool = DYFeedModel.isSeen, allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme] {
         ensureScope()
         var have = Set(existing.map(\.id))
         var list = pool.filter { have.insert($0.id).inserted }
         for (i, a) in list.filter({ meta[$0.id] == nil }).enumerated() { meta[a.id] = Meta(origin: .web, order: i, at: now) }
         for a in list { kinds[a.id] = nil }   // 上回挑中但没放出去的，重新算
         // 别处拿来的：每种在候选里留一点就够，其余先放着
-        func room(_ o: Origin, _ cap: Int) -> Int { max(0, cap - list.filter { meta[$0.id]?.origin == o }.count) }
+        func room(_ o: Origin, _ cap: Int) -> Int { max(0, cap - list.filter { meta[$0.id]?.origin == o && !$0.isPicture }.count) }
         func join(_ items: [(DYAweme, String)], _ o: Origin) {
             for (a, seed) in items where have.insert(a.id).inserted {
                 meta[a.id] = Meta(origin: o, seed: seed, order: 0, at: now)
@@ -389,12 +416,19 @@ final class DYLocalFeed: DYFeedPlanner {
         let k = min(room(.creator, 4), creatorStock.count)
         join(creatorStock.prefix(k).map { ($0, "") }, .creator)
         creatorStock.removeFirst(k)
+        if pictureMix != .off {
+            // 图文另算位子：关注和相关里的先来，不够再用搜来的
+            for (a, seed) in mix.drainPictures(Self.pictureKeep - list.filter(\.isPicture).count) { join([(a, seed)], seed.isEmpty ? .follow : .related) }
+            let n = min(max(0, Self.pictureKeep - list.filter(\.isPicture).count), searchStock.count)
+            for a in searchStock.prefix(n) { join([(a, "")], creatorPictures.contains(a.id) ? .creator : .search) }
+            searchStock.removeFirst(n)
+        }
 
         list = allow(list).filter { a in
             guard let m = meta[a.id] else { return true }
             if a.live != nil { return now.timeIntervalSince(m.at) < 300 }   // 直播过一会儿就下播了
             // 找来好一会儿都没挑中的相关视频不留了，腾地方给别的类型
-            if m.origin == .related, now.timeIntervalSince(m.at) > 300 { return false }
+            if m.origin == .related, now.timeIntervalSince(m.at) > (a.isPicture ? 1800 : 300) { return false }
             return !seen(a.id) && (m.seed.isEmpty || !badSeeds.contains(m.seed) && seedShown[m.seed, default: 0] < Self.perSeed)
         }
         clock = now
@@ -409,10 +443,16 @@ final class DYLocalFeed: DYFeedPlanner {
             let liking = taste.score(a, near: 0.25 * near(a), now: now)
             return (item: a, liking: liking, base: base(a, liking, now: now, level: level))
         }
+        // 图文走单独的位子，不和视频比分数：两边的分不是一回事
+        var albums = rest.filter { $0.item.isPicture }
+        rest.removeAll { $0.item.isPicture }
         // 明显不喜欢的不放（除非没别的可放了），留最新的几条，隔很久再试一次
         // 亲口说过不看的类型，再试一次也不放
         func refused(_ a: DYAweme) -> Bool { taste.wanted(a, now: now) <= -2.5 }
         let disliked = rest.filter { $0.liking <= -0.5 || refused($0.item) }
+        // 图文也一样：不爱看的种类不放，四十条都没有图文时再试一条（亲口说过不看的不试）
+        let dull = albums.filter { $0.liking <= -0.3 && $0.liking > -1.1 && taste.wanted($0.item, now: now) > -1 }.sorted { $0.liking > $1.liking }.prefix(2)
+        albums.removeAll { $0.liking <= -0.3 || taste.wanted($0.item, now: now) <= -2 }
         if rest.count - disliked.count >= count { rest.removeAll { $0.liking <= -0.5 || refused($0.item) } }
         var again = disliked.filter { $0.liking > -1.1 && !refused($0.item) && $0.item.live == nil && $0.item.isAd != true && (level == .off || !isLong($0.item)) }.suffix(3)
 
@@ -422,8 +462,40 @@ final class DYLocalFeed: DYFeedPlanner {
             whys[a.id] = ([liking, quality(a, now: now), lengthBonus(a, level), comeback(a, now: now), near(a), -repetition(a, recent, level)],
                           DYTaste.typeKey(a).flatMap { gaps[$0] } ?? -1, pool)
         }
-        while picks.count < count, !rest.isEmpty {
-            let place = existing.count + picks.count + 1, explore = place % Self.exploreEvery == 0
+        let every = pictureMix.every(liking: taste.liking(of: DYPicture.all, now: now) + 0.15 * taste.wanted(DYPicture.all, now: now))
+        var since = Array(existing.suffix(40).reversed()).firstIndex(where: \.isPicture) ?? 40
+        var lately = Array(existing.suffix(80).filter(\.isPicture).suffix(6)), albumCount = existing.filter(\.isPicture).count
+        let videos = existing.count - albumCount
+        while picks.count < count, !(rest.isEmpty && albums.isEmpty) {
+            // 轮到图文了，或者视频一条都没有了。刚打开的头两条不放
+            if rest.isEmpty || since >= every - 1 && existing.count + picks.count >= 2,
+               let i = bestPicture(albums, lately: lately, recent: recent, fresh: albumCount % Self.pictureExplore == Self.pictureExplore - 1, now: now) {
+                let c = albums.remove(at: i)
+                if taste.familiarity(c.item, now: now) < 1.5 { kinds[c.item.id] = "explore" }
+                explain(c.item, c.liking)
+                picks.append(c.item)
+                recent.append(c.item)
+                if recent.count >= Self.window { recent.removeFirst() }
+                lately = Array((lately + [c.item]).suffix(6))
+                albumCount += 1
+                since = 0
+                continue
+            }
+            if pictureMix != .off, albums.isEmpty, since >= 40, let c = dull.first {
+                kinds[c.item.id] = "retry"
+                explain(c.item, c.liking)
+                picks.append(c.item)
+                recent.append(c.item)
+                if recent.count >= Self.window { recent.removeFirst() }
+                lately = Array((lately + [c.item]).suffix(6))
+                albumCount += 1
+                since = 0
+                continue
+            }
+            guard !rest.isEmpty else { break }
+            since += 1
+            // 第几条视频：图文不占「探索」的位子
+            let place = videos + picks.filter { !$0.isPicture }.count + 1, explore = place % Self.exploreEvery == 0
             // 探索的位子一半给「喜欢这些的人多半也喜欢」的类型，一半随便试
             let lean = place % (Self.exploreEvery * 2) == 0 ? 1.0 : 0.2
             if place % Self.retryEvery == 0, let c = again.popLast(),
@@ -475,8 +547,17 @@ final class DYLocalFeed: DYFeedPlanner {
             left -= 1
             return left >= 0
         }
+        // 图文每种最多留 3 条
+        var perKind: [String: Int] = [:]
+        albums.sort { $0.base > $1.base }
+        let spare = albums.filter { c in
+            let t = DYTaste.typeKey(c.item) ?? ""
+            perKind[t, default: 0] += 1
+            return perKind[t]! <= 3
+        }.prefix(Self.pictureKeep).map(\.item) + dull.map(\.item).filter { a in !picks.contains { $0.id == a.id } }
+        pooledPictures = spare.count
         let used = Set(picks.map(\.id)).union(kept.map(\.item.id))
-        let out = picks + kept.map(\.item) + again.map(\.item).filter { !used.contains($0.id) }
+        let out = picks + kept.map(\.item) + again.map(\.item).filter { !used.contains($0.id) } + spare
         if meta.count > 600 {
             let live = Set(out.map(\.id)).union(existing.suffix(60).map(\.id))
             meta = meta.filter { live.contains($0.key) }
@@ -490,6 +571,24 @@ final class DYLocalFeed: DYFeedPlanner {
         return out
     }
 
+    /// 图文里挑一条：看喜好，和前几条图文不能老是同一种；fresh = 这回让给没怎么看过的种类
+    private func bestPicture(_ list: [(item: DYAweme, liking: Double, base: Double)], lately: [DYAweme], recent: [DYAweme], fresh: Bool, now: Date) -> Int? {
+        var best: (i: Int, score: Double)?
+        let types = lately.map { DYTaste.typeKey($0) }
+        for (i, c) in list.enumerated() {
+            let a = c.item, type = DYTaste.typeKey(a), want = taste.wanted(a, now: now), n = types.filter { $0 == type }.count
+            // 嫌多的：最近 6 条图文里有过就先不放
+            if want <= -1, n > 0 { continue }
+            var s = c.base
+            if fresh, taste.familiarity(a, now: now) < 1.5 { s += 0.6 }
+            if types.last == type { s -= want >= 1.5 ? 0.2 : 0.6 }
+            if n >= (want >= 1.5 ? 4 : 2) { s -= 1 }
+            if let uid = a.author.uid, (recent + lately).contains(where: { $0.author.uid == uid }) { s -= 2 }
+            if best == nil || s > best!.score { best = (i, s) }
+        }
+        return best?.i
+    }
+
     /// 单看这一条值多少分
     private func base(_ a: DYAweme, _ liking: Double, now: Date, level: DYShortMixLevel) -> Double {
         let m = meta[a.id]
@@ -500,6 +599,7 @@ final class DYLocalFeed: DYFeedPlanner {
         case .related: s += 0.1
         case .follow: s += 0.2
         case .creator: s += 0.1
+        case .search: break
         }
         s += comeback(a, now: now) + 0.15 * taste.wanted(a, now: now)
         if a.isAd == true { s -= 0.5 }
@@ -524,6 +624,7 @@ final class DYLocalFeed: DYFeedPlanner {
 
     private func lengthBonus(_ a: DYAweme, _ level: DYShortMixLevel) -> Double {
         let p = Double(level.perTen) / 10
+        if a.isPicture { return 0 }
         if isLong(a) { return -p }
         return a.live == nil && a.duration <= DYShortMix.maxSeconds ? p : 0
     }
@@ -544,7 +645,7 @@ final class DYLocalFeed: DYFeedPlanner {
             || a.live == nil && a.isAd != true && (level == .off || !isLong(a)) && liking > -0.2 && DYTaste.typeKey(a).map { gaps[$0] == nil } == true
     }
 
-    private func near(_ a: DYAweme) -> Double { a.categories?.first.flatMap { nearby[$0] } ?? 0 }
+    private func near(_ a: DYAweme) -> Double { DYTaste.topName(a).flatMap { nearby[$0] } ?? 0 }
 
     /// 探索时先试哪种：喜欢的大类里没看过的小类（爱看猫 → 狗），或者「喜欢这些的人多半也喜欢」的大类
     private func branch(_ a: DYAweme) -> Double {
@@ -561,16 +662,16 @@ final class DYLocalFeed: DYFeedPlanner {
     private func repetition(_ a: DYAweme, _ recent: [DYAweme], _ level: DYShortMixLevel) -> Double {
         var p = 0.0
         if let uid = a.author.uid, recent.contains(where: { $0.author.uid == uid }) { p += 2 }
-        let c = a.categories ?? [], type = DYTaste.typeKey(a)
+        let top = DYTaste.topName(a), type = DYTaste.typeKey(a)
         let last = Array(recent.suffix(3).reversed())
         for (i, b) in last.enumerated() {
             let w = [1, 0.6, 0.3][i]
-            if let type, type == DYTaste.typeKey(b) { p += i == 0 ? 2 : 0.6 * w } else if let x = c.first, x == b.categories?.first { p += 0.4 * w }
+            if let type, type == DYTaste.typeKey(b) { p += i == 0 ? 2 : 0.6 * w } else if let top, top == DYTaste.topName(b) { p += 0.4 * w }
         }
         // 再喜欢，10 条里同一小类最多 2 条、同一大类最多 3 条。说过想多看的各放宽 1 条，嫌多的只放 1 条
         let want = taste.wanted(a, now: clock), most = want >= 1.5 ? 3 : want <= -0.5 ? 1 : 2
         if let type, recent.filter({ DYTaste.typeKey($0) == type }).count >= most { p += 2 }
-        if let x = c.first, recent.filter({ $0.categories?.first == x }).count >= (want >= 1.5 ? 4 : 3) { p += 1.5 }
+        if let top, recent.filter({ DYTaste.topName($0) == top }).count >= (want >= 1.5 ? 4 : 3) { p += 1.5 }
         // 说过「太多了」：20 条里最多 1 条
         if want <= -1.5, let type, let gap = gaps[type], gap < 20 { p += 2 }
         // 照着同一条找来的别挤在一起；相关视频整体也只占一小部分
@@ -603,7 +704,7 @@ final class DYLocalFeed: DYFeedPlanner {
         let me = scope
         // 隔一阵拿一条以前喜欢、最近没出现过的类型去找相关的
         if DYShortMix.shared.wantsOld, let id = oldSeed(now) { DYShortMix.shared.offer(id) }
-        if taste.seeded == nil || taste.loved == nil, now >= seedAfter {
+        if taste.seeded == nil || taste.loved == nil || taste.pictured == nil, now >= seedAfter {
             seedAfter = now.addingTimeInterval(600)
             var got: [DYAweme] = []
             if let p = try? await bridge.myList(.like, cursor: "0") {
@@ -614,12 +715,13 @@ final class DYLocalFeed: DYFeedPlanner {
             ensureScope()
             guard me == scope else { return }
             if !got.isEmpty {
-                taste.seed(got, now: now)
+                if taste.seeded == nil || taste.loved == nil { taste.seed(got, now: now) } else { taste.seedPictures(got, now: now) }
                 noteChange(strong: true)
                 save()
             }
-            DYLiveModel.log("DDTASTE seed n=\(got.count) withCategory=\(got.filter { $0.categories?.isEmpty == false }.count)")
+            DYLiveModel.log("DDTASTE seed n=\(got.count) withCategory=\(got.filter { $0.categories?.isEmpty == false }.count) pictures=\(got.filter(\.isPicture).count)")
         }
+        await findPictures(bridge, now: now, seen: seen)
         guard creatorStock.count < 3, now >= creatorAfter,
               let next = taste.favoriteCreators(now: now).first(where: { !creatorAsked.contains($0.uid) }) else { return }
         creatorAsked.insert(next.uid)
@@ -630,11 +732,75 @@ final class DYLocalFeed: DYFeedPlanner {
             guard me == scope else { return }
             let good = page.items.filter { DYShortMix.isShort($0) && !seen($0.id) }.prefix(3)
             creatorStock += good
+            if DYPictureMix.current != .off {
+                let pics = page.items.filter { DYShortMix.isPicture($0) && !seen($0.id) }.prefix(2)
+                searchStock = pics + searchStock
+                creatorPictures.formUnion(pics.map(\.id))
+                got["creator_pics", default: 0] += pics.count
+            }
             DYLiveModel.log("DDLOCAL creator n=\(page.items.count) take=\(good.count)")
         } catch {
             creatorAfter = now.addingTimeInterval(600)
             DYLiveModel.log("DDLOCAL creator fail \(error.localizedDescription)")
         }
+    }
+
+    // MARK: 搜图文
+
+    private static let searchKey = "douyin_picture_search_v1"
+
+    /// 网页推荐不给图文，关注的人也不一定发，备着的不够时按喜欢的种类去搜一页
+    private func findPictures(_ bridge: DouyinBridge, now: Date, seen: (String) -> Bool) async {
+        let mix = DYPictureMix.current
+        guard mix != .off, taste.wanted(DYPicture.all, now: now) > -1.5, searchStock.count < 4, pooledPictures < 6, now >= searchAfter else { return }
+        // 今天搜了几次、停到什么时候：重开 App 也接着算
+        let d = UserDefaults.standard, saved = d.dictionary(forKey: Self.searchKey) as? [String: Double] ?? [:]
+        let day = (now.timeIntervalSince1970 / 86400).rounded(.down), used = saved["day"] == day ? saved["used"] ?? 0 : 0
+        guard now.timeIntervalSince1970 >= saved["until"] ?? 0, used < Double(Self.searchesPerDay), let (kind, word) = pictureQuery(now) else { return }
+        searchAfter = now.addingTimeInterval(Self.searchGap)
+        func note(until: Double) { d.set(["day": day, "used": used + 1, "until": until], forKey: Self.searchKey) }
+        note(until: now.timeIntervalSince1970 + 60)
+        searchKinds = Array((searchKinds + [kind]).suffix(4))
+        searchUsed[kind, default: 0] += 1
+        got["search_asked", default: 0] += 1
+        let me = scope
+        do {
+            let page = try await bridge.searchGeneral(word, offset: searchAt[word] ?? "0")
+            ensureScope()
+            guard me == scope else { return }
+            searchAt[word] = page.hasMore && !page.items.isEmpty ? page.cursor : nil
+            let have = Set(searchStock.map(\.id))
+            // 没几个人点赞的多半是凑数的
+            let good = page.items.filter { DYShortMix.isPicture($0) && $0.stats.digg >= 300 && !seen($0.id) && !have.contains($0.id) && meta[$0.id] == nil }
+            searchStock += good
+            got["search_items", default: 0] += page.items.count
+            got["search_pics", default: 0] += good.count
+            DYLiveModel.log("DDLOCAL pictures word=\(word) n=\(page.items.count) take=\(good.count)")
+        } catch {
+            let text = error.localizedDescription, blocked = text.contains("验证"), wait = blocked ? Self.searchPause : 1800
+            got[blocked ? "search_blocked" : "search_failed", default: 0] += 1
+            note(until: now.timeIntervalSince1970 + wait)
+            DYLiveModel.log("DDLOCAL pictures fail \(text)")
+        }
+    }
+
+    /// 搜哪种、用什么词：喜欢的种类多搜；每 3 次有一次换没怎么看过的。那种里有喜欢的话题就搜「话题 图片」
+    func pictureQuery(_ now: Date) -> (kind: String, word: String)? {
+        let count = searchUsed.values.reduce(0, +), fresh = count % 3 == 2, lately = Array(searchKinds.reversed())
+        let list = (DYPicture.subjects + DYPicture.forms).enumerated().compactMap { i, k -> (k: DYPicture.Kind, s: Double)? in
+            let x = taste.interest(k, now: now), top = k.tops.map { taste.wanted("1:" + $0, now: now) }.min() ?? 0
+            guard x.value > -0.12, taste.wanted("p:" + k.name, now: now) > -1, top > -1 else { return nil }
+            var s = x.value - Double(i) / 1000
+            // 还没看过什么的时候先从大家都爱看的开始
+            if k.name == "梗图" || k.name == "动漫图" { s += 0.05 }
+            if let ago = lately.firstIndex(of: k.name) { s -= 0.5 / Double(ago + 1) }
+            if fresh { s = 0.5 * s - 0.1 * min(x.seen, 5) - 0.3 * Double(searchUsed[k.name] ?? 0) }
+            return (k, s)
+        }
+        guard let k = list.max(by: { $0.s < $1.s })?.k else { return nil }
+        let n = searchUsed[k.name] ?? 0, topics = taste.topics(of: k, now: now)
+        if n % 2 == 0, !topics.isEmpty { return (k.name, topics[(n / 2) % min(topics.count, 3)] + " 图片") }
+        return (k.name, k.searches[n % k.searches.count])
     }
 
     /// 以前喜欢的里挑一条：最近 15 条里没出现过的类型，最久没拿去找过的先来，再看哪种更喜欢
@@ -657,9 +823,9 @@ final class DYLocalFeed: DYFeedPlanner {
     // MARK: 给设置页看的
 
     var status: String {
-        let parts: [(String, Int)] = [("网页", shown[.web] ?? 0), ("相关", shown[.related] ?? 0), ("关注", shown[.follow] ?? 0), ("喜欢的作者", shown[.creator] ?? 0)]
+        let parts: [(String, Int)] = [("网页", shown[.web] ?? 0), ("相关", shown[.related] ?? 0), ("关注", shown[.follow] ?? 0), ("喜欢的作者", shown[.creator] ?? 0), ("搜来的", shown[.search] ?? 0)]
         guard parts.contains(where: { $0.1 > 0 }) else { return "" }
-        return "本次放了" + parts.map { "\($0.0) \($0.1)" }.joined(separator: "、") + "，其中探索 \(explored)"
+        return "本次放了" + parts.map { "\($0.0) \($0.1)" }.joined(separator: "、") + "，其中探索 \(explored)、图文 \(pictures)"
     }
     var learned: String {
         if taste.watched == 0, taste.seeded == nil { return "还没开始了解你" }

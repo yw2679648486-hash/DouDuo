@@ -39,6 +39,44 @@ enum DYShortMixLevel: String, CaseIterable, Identifiable {
     }
 }
 
+/// 推荐里放多少图文。抖音网页推荐本身几乎不给，要从关注的人、相关推荐、喜欢的作者和搜索里找
+enum DYPictureMix: String, CaseIterable, Identifiable {
+    case off, auto, few, many
+
+    static let key = "douyin_picture_mix_v1"
+    static let defaultMix = DYPictureMix.auto
+    static var current: DYPictureMix {
+        UserDefaults.standard.string(forKey: key).flatMap(DYPictureMix.init(rawValue:)) ?? defaultMix
+    }
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: "不放"
+        case .auto: "自动"
+        case .few: "少"
+        case .many: "多"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .off: "推荐里不出现图文"
+        case .auto: "看你爱不爱看，每 3～20 条放 1 条"
+        case .few: "每 10 条放 1 条"
+        case .many: "每 3 条放 1 条"
+        }
+    }
+    /// 每几条放一条；liking 是对图文整体的喜好（-1…1），只有「自动」用
+    func every(liking v: Double) -> Int {
+        switch self {
+        case .off: .max
+        case .auto: v < -0.5 ? 20 : v < -0.2 ? 10 : v < 0.2 ? 5 : v < 0.45 ? 4 : 3
+        case .few: 10
+        case .many: 3
+        }
+    }
+}
+
 @MainActor @Observable
 final class DYShortMix {
     static let shared = DYShortMix()
@@ -60,6 +98,11 @@ final class DYShortMix {
     @ObservationIgnored private var usedSeeds: Set<String> = []
     @ObservationIgnored private var related: [Candidate] = []
     @ObservationIgnored private var follow: [DYAweme] = []
+    /// 关注（seed 空着）和相关推荐里的图文，单独放，不和短视频抢位子
+    @ObservationIgnored private var pictures: [Candidate] = []
+    @ObservationIgnored private var pictureSeeds: Set<String> = []
+    /// 拿图文去找相关的，连着几次空手回来就不再试
+    @ObservationIgnored private var pictureMisses = 0
     /// 混进去的 → 是照着哪条找来的（关注的人发的记空串）
     @ObservationIgnored private var placed: [String: String] = [:]
     @ObservationIgnored private var credit = 0.0
@@ -80,6 +123,7 @@ final class DYShortMix {
         relatedShown + followShown == 0 ? "" : "本次已混入相关 \(relatedShown) 条、关注 \(followShown) 条"
     }
 
+    nonisolated static func isPicture(_ a: DYAweme) -> Bool { a.live == nil && !a.images.isEmpty && a.isAd != true }
     nonisolated static func isShort(_ a: DYAweme) -> Bool {
         a.live == nil && a.images.isEmpty && a.isAd != true && a.play != nil && a.duration > 0 && a.duration <= maxSeconds
     }
@@ -90,7 +134,11 @@ final class DYShortMix {
     /// 照着别的视频找来的，光看完不再接着找，不然会越刷越窄。
     /// auto：自动连播放完的，排在自己选着看完的后面
     func interest(_ item: DYAweme?, strong isStrong: Bool, auto: Bool = false) {
-        guard let item, Self.isShort(item), !usedSeeds.contains(item.id) else { return }
+        guard let item, !usedSeeds.contains(item.id) else { return }
+        if Self.isPicture(item) {
+            guard DYPictureMix.current != .off, pictureMisses < 3 else { return }
+            pictureSeeds.insert(item.id)
+        } else if !Self.isShort(item) { return }
         if isStrong {
             weak.removeAll { $0 == item.id }
             Self.push(item.id, to: &strong)
@@ -130,6 +178,7 @@ final class DYShortMix {
         weak.removeAll { $0 == id }
         guard let seed = placed[id], !seed.isEmpty else { return }
         related.removeAll { $0.seed == seed }
+        pictures.removeAll { $0.seed == seed }
     }
 
     // MARK: 穿插
@@ -142,9 +191,24 @@ final class DYShortMix {
         var have = queued.union(existing.map(\.id)).union(added.map(\.id))
         var tail = Array(existing.suffix(3))
         var out: [DYAweme] = []
+        let every = DYPictureMix.current.every(liking: 0)
+        var since = Array(existing.suffix(20).reversed()).firstIndex { !$0.images.isEmpty } ?? 20
         for (i, item) in added.enumerated() {
             out.append(item)
             tail.append(item)
+            since = item.images.isEmpty ? since + 1 : 0
+            if every < 100, since >= every - 1, existing.count + out.count > 2 {
+                pictures.removeAll { have.contains($0.item.id) || allow([$0.item]).isEmpty }
+                if !pictures.isEmpty {
+                    let p = pictures.removeFirst()
+                    placed[p.item.id] = p.seed
+                    have.insert(p.item.id)
+                    out.append(p.item)
+                    tail.append(p.item)
+                    since = 0
+                    continue
+                }
+            }
             credit = min(credit + step, 1 + step)
             guard credit >= 1 - 1e-9 else { continue }
             // 前后挨着的几条不能是同一个作者
@@ -207,6 +271,27 @@ final class DYShortMix {
         return out
     }
 
+    /// 图文和它是照着哪条找来的（关注的人发的是空串）；照着同一条找来的最多拿 2 条
+    func drainPictures(_ n: Int) -> [(DYAweme, String)] {
+        var out: [(DYAweme, String)] = [], count: [String: Int] = [:]
+        while out.count < n, !pictures.isEmpty {
+            let c = pictures.removeFirst()
+            guard c.seed.isEmpty || count[c.seed, default: 0] < 2 else { continue }
+            count[c.seed, default: 0] += 1
+            placed[c.item.id] = c.seed
+            out.append((c.item, c.seed))
+        }
+        return out
+    }
+
+    private func keepPictures(_ items: [DYAweme], seed: String, seen: (String) -> Bool) {
+        guard DYPictureMix.current != .off else { return }
+        let have = Set(pictures.map(\.item.id))
+        let good = items.filter { Self.isPicture($0) && $0.id != seed && !seen($0.id) && placed[$0.id] == nil && !have.contains($0.id) }
+        pictures = Array((pictures + good.map { Candidate(item: $0, seed: seed) }).suffix(30))
+        counts[seed.isEmpty ? "follow_pics" : "related_pics", default: 0] += good.count
+    }
+
     func drainFollow(_ n: Int) -> [DYAweme] {
         let out = Array(follow.prefix(max(0, n)))
         follow.removeFirst(out.count)
@@ -232,6 +317,7 @@ final class DYShortMix {
                 let good = page.items.filter { Self.isShort($0) && !seen($0.id) && placed[$0.id] == nil && !have.contains($0.id) }
                 follow += good
                 counts["follow_items", default: 0] += good.count
+                keepPictures(page.items, seed: "", seen: seen)
                 let more = page.hasMore && !page.items.isEmpty && page.cursor != followCursor
                 followCursor = more ? page.cursor : "0"
                 // 翻到底了：半小时后再从最新的看起
@@ -262,6 +348,14 @@ final class DYShortMix {
         related += good.map { Candidate(item: $0, seed: seed) }
         counts["related_asked", default: 0] += 1
         counts[items.isEmpty ? "related_empty" : "related_items", default: 0] += items.isEmpty ? 1 : good.count
+        keepPictures(items, seed: seed, seen: seen)
+        if pictureSeeds.contains(seed) {
+            // 图文找不找得到相关的还不一定：空着回来不重试，也不耽误拿视频去找
+            pictureMisses = items.isEmpty ? pictureMisses + 1 : 0
+            counts[items.isEmpty ? "picture_seed_empty" : "picture_seed_ok", default: 0] += 1
+            relatedAfter = now.addingTimeInterval(pace)
+            return
+        }
         // 抖音常常空着回：这条先排到最后，过会儿再试
         if items.isEmpty { usedSeeds.remove(seed); weak.insert(seed, at: 0) }
         relatedMisses = items.isEmpty ? relatedMisses + 1 : 0
@@ -273,7 +367,7 @@ final class DYShortMix {
     func reset() {
         generation += 1
         running = false
-        strong = []; weak = []; old = []; lastWasOld = true; usedSeeds = []; related = []; follow = []; placed = [:]
+        strong = []; weak = []; old = []; lastWasOld = true; usedSeeds = []; related = []; follow = []; pictures = []; pictureSeeds = []; pictureMisses = 0; placed = [:]
         credit = 0; lastWasFollow = true; lastSeed = ""
         triedLikes = false
         relatedAfter = .distantPast; relatedMisses = 0

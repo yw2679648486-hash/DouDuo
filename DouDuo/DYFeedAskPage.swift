@@ -56,7 +56,7 @@ struct DYFeedAskPage: View {
 
     private func feelRow(_ answer: DYFeedAsk.Answer, _ closed: Bool) -> some View {
         VStack(spacing: 14) {
-            Text("这条视频怎么样？").font(.title3.weight(.semibold))
+            Text(ask.subject(id)?.isPicture == true ? "这条图文怎么样？" : "这条视频怎么样？").font(.title3.weight(.semibold))
             HStack(spacing: 10) {
                 feelButton(.bad, "不喜欢", "hand.thumbsdown", answer)
                 feelButton(.soso, "一般", "minus.circle", answer)

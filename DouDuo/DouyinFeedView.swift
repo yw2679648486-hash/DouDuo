@@ -2036,7 +2036,8 @@ final class DYFeedModel: ObservableObject {
         // 键名写死成字面量：标签过滤脚本测试单独编译这段，拿不到 DYFeedExtras
         let live = defaults.object(forKey: "douyin_feed_live_v1") as? Bool ?? true
         let ads = defaults.object(forKey: "douyin_feed_ads_v1") as? Bool ?? true
-        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) }
+        let pictures = defaults.string(forKey: "douyin_picture_mix_v1") != "off"
+        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) && (pictures || $0.images.isEmpty) }
     }
 
     /// Keep the active video when possible; otherwise prefer the next surviving recommendation.
@@ -4857,7 +4858,9 @@ struct DYUpstreamVideoPage: View {
                                    onDoubleTap()
                                    heart = true
                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
-                               })
+                               },
+                               itemID: item.id,
+                               onEnded: autoNext ? onEnded : nil)
             }
 
             if heart {
@@ -5525,7 +5528,9 @@ struct DYClassicVideoPage: View {
                                    onDoubleTap()
                                    heart = true
                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
-                               })
+                               },
+                               itemID: item.id,
+                               onEnded: autoNext ? onEnded : nil)
             }
 
             if heart && !cleanScreen {
