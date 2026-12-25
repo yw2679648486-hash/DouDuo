@@ -1097,7 +1097,7 @@ enum DYSaver {
         case denied, noURL
         var errorDescription: String? {
             switch self {
-            case .denied: "没有相册权限：设置 → 抖音lite → 照片 → 允许添加"
+            case .denied: "没有相册权限：设置 → 抖音网页版 → 照片 → 允许添加"
             case .noURL: "这条没有可下载的地址"
             }
         }

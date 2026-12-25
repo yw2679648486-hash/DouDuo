@@ -3417,7 +3417,7 @@ struct DDClassicTopInset: ViewModifier {
     }
 }
 
-/// 界面模式。抖音lite 只用「经典」（duoClassic），设置里不再给选项，启动时强制写回（见 enforceClassic）。
+/// 界面模式。抖音网页版只用「经典」（duoClassic），设置里不再给选项，启动时强制写回（见 enforceClassic）。
 /// 其余几种的代码只作低系统回退：经典要 iOS 27.1，更低的系统仍走 classic 那一套。
 /// - classic 默认：顶部「关注/推荐/直播」文字页签 + 原有右侧按钮栏
 /// - rail 简洁：页签收进右侧功能栏的圆形模块入口，搜索进该入口的菜单

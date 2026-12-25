@@ -1,6 +1,6 @@
 # 四种界面模式的维护规矩
 
-> **抖音lite（本 fork）只用经典界面**：启动时 `DDChromeMode.enforceClassic` 强制写回 `duoClassic`，设置里没有界面模式。
+> **抖音网页版（本 fork）只用经典界面**：启动时 `DDChromeMode.enforceClassic` 强制写回 `duoClassic`，设置里没有界面模式。
 > 其余几种的代码只在系统低于 iOS 27.1 时作回退（没有经典所需的系统接口）。下面的规矩仍适用于这些回退代码。
 
 抖多有四种界面：**默认 / 简洁 / 极简 / 经典**（`DDChromeMode`：`classic` / `rail` / `minimal` / `duoClassic`）。

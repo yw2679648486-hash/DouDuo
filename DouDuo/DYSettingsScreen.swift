@@ -314,7 +314,7 @@ struct DYSettingsScreen: View {
                     NavigationLink {
                         DDAboutScreen()
                     } label: {
-                        DDSettingRow(icon: "info.circle.fill", tint: DDSettingTint.gray, title: "关于抖音lite") {
+                        DDSettingRow(icon: "info.circle.fill", tint: DDSettingTint.gray, title: "关于抖音网页版") {
                             Text("v\(DDUpdateChecker.currentVersion)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
@@ -413,7 +413,7 @@ struct DDAboutScreen: View {
                     Image("FamilyDouDuo").resizable().scaledToFill()
                         .frame(width: 72, height: 72)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text("抖音lite").font(.title2.weight(.bold))
+                    Text("抖音网页版").font(.title2.weight(.bold))
                     Text("版本 \(DDAppVersion.display)")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                         .accessibilityIdentifier("douyin.about.version")
