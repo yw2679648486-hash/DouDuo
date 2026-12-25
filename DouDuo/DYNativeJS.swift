@@ -132,7 +132,7 @@ final class DYNativeJS {
                 return nil
             }
             if let items = o["items"] as? [Any], items.isEmpty,
-               name.contains("/tab/feed/") || name.contains("/search/") {
+               name.contains("/tab/feed/") || name.contains("/search/") || name.contains("/aweme/related/") {
                 DYLiveModel.log("DDNATIVEJS \(name) fallback empty")
                 return nil
             }

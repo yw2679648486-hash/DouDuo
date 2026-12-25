@@ -46,7 +46,9 @@ extension DouyinBridge {
     /// 从一条视频离开：返回这条算不算看完（≥95%，或者放到过结尾）
     func leftVideo(_ item: DYAweme?) -> Bool {
         guard let item, item.live == nil, let left = DYWatchSignals.shared.leave(item.id) else { return false }
-        return left.finished || (item.duration > 0 && left.position / item.duration >= 0.95)
+        let done = left.finished || (item.duration > 0 && left.position / item.duration >= 0.95)
+        if done { DYShortMix.shared.interest(item, strong: false) }
+        return done
     }
 }
 

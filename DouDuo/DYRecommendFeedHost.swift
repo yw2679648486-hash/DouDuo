@@ -130,6 +130,7 @@ extension DYRecommendFeedHost {
         resume[id] = nil
         saveSession()
         showToast("将减少此类推荐")
+        DYShortMix.shared.disliked(id)
         Task {
             await DYVideoCache.shared.markWatched(id)
             do {
@@ -379,6 +380,8 @@ extension DYRecommendFeedHost {
         guard !feed.offlinePlayback else { DYFeedLiveWarm.shared.release(reason: "offline"); return }
         // 下一条是直播：先在后台连上（划到就有画面）
         DYFeedLiveWarm.shared.update(current: feed.items[i], next: feed.items.indices.contains(i + 1) ? feed.items[i + 1] : nil)
+        // 备好要混进推荐的短视频（相关的、关注的人发的）
+        Task(priority: .utility) { await DYShortMix.shared.refill(bridge) }
         // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
         let curID = feed.items[i].id
         let ahead = Array(feed.items.dropFirst(i + 1))

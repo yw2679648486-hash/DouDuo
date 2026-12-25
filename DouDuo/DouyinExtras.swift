@@ -195,6 +195,11 @@ extension DouyinBridge {
         }
     }
 
+    /// 网页版作品页右边的「相关推荐」。抖音经常空着回（不报错），没有就是空数组
+    func relatedVideos(_ id: String) async throws -> [DYAweme] {
+        try await list(Self.relatedJS, ["id": id]).items
+    }
+
     func followFeed(cursor: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
         // 未登录时抖音的关注流接口不报错，会塞推荐内容（游客兜底）。
         // 只查本地 cookie 的 sessionid：以前先打一次 selfProfile，关注页首屏白等 0.3~1 秒。
@@ -750,6 +755,14 @@ extension DouyinBridge {
     const d = parse(r.t) || {};
     const arr = (d.data || []).map(x => x && (x.aweme || x.aweme_info)).filter(Boolean);
     return pack(r, d, arr, d.cursor, d.has_more);
+    """#
+
+    static let relatedJS = listTail + #"""
+    if (typeof sdkReady === 'function') await sdkReady(6000);
+    const r = await req('GET', '/aweme/v1/web/aweme/related/?' + q({ aweme_id: id, count: '20', filterGids: '', refresh_index: '1',
+      awemePcRecRawData: '{"is_client":false}', sub_channel_id: '3' }));
+    const d = parse(r.t) || {};
+    return pack(r, d, d.aweme_list, 0, false);
     """#
 
     static let emojiJS = #"""
@@ -1978,6 +1991,7 @@ final class DYLikeSyncCenter: ObservableObject {
 
     func record(id: String, item: DYAweme?, liked: Bool) {
         if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }
+        if liked { DYShortMix.shared.interest(item, strong: true) }
         state.record(id: id, item: item, liked: liked)
         lastChange = DYLikeChange(id: id, liked: liked)
         DYLiveModel.log("DDLIKESYNC record id=\(id) liked=\(liked) pendingAdds=\(state.activePendingAdds().count)")

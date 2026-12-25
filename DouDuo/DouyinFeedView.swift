@@ -720,7 +720,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     private var refreshIndex = 0
     private var refreshRequested = false
     /// 换了账号：刷新序号从头计，和网页重新打开首页一样，不拿上个账号的序号去请求
-    func restartFeedPaging() { refreshIndex = 0; DYWatchSignals.shared.reset() }
+    func restartFeedPaging() { refreshIndex = 0; DYWatchSignals.shared.reset(); DYShortMix.shared.reset() }
     /// 下一次拉推荐是用户主动刷新，不是接着往下刷
     func markFeedRefresh() { refreshRequested = true }
     /// 首次安装时间要固定：以前每次请求都用「现在-15分钟」，服务端会当成刚装的新设备，推荐偏冷启动内容
@@ -1944,6 +1944,32 @@ final class DYFeedModel: ObservableObject {
         return kept
     }
 
+    /// 往刚排进来的推荐里穿插短视频（App 启动时注入 DYShortMix；脚本测试里默认不混）：
+    /// 参数是刚排的、前面已有的、候选池里还没放的编号、按设置过滤
+    static var mixIn: @MainActor (_ added: [DYAweme], _ existing: [DYAweme], _ queued: Set<String>, _ allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme] = { added, _, _, _ in added }
+
+    /// 从候选池排进列表，顺便穿插短视频。返回排了几条推荐（混进来的不算，免得少拉推荐）
+    private func place(_ maxN: Int, relaxed: Bool = false) -> Int {
+        let start = items.count
+        let n = fill(maxN, relaxed: relaxed)
+        guard n > 0, !landscapeOnlyActive else { return n }
+        let added = Array(items[start...])
+        let mixed = Self.mixIn(added, Array(items[..<start]), Set(pool.map(\.id)), allowedRecommendations)
+        if mixed.count > added.count {
+            noteFlags(mixed)
+            items.replaceSubrange(start..., with: mixed)
+        }
+        return n
+    }
+
+    /// 账号里已点赞/已收藏的，进页面就是选中态
+    private func noteFlags(_ fresh: [DYAweme]) {
+        for a in fresh {
+            if a.userDigged == 1 { liked.insert(a.id) }
+            if a.isCollect == 1 { collected.insert(a.id) }
+        }
+    }
+
     /// 设置里关了「推荐里插入直播间」/「推荐里显示广告」（默认都开）就把对应条目拿掉，与标签过滤同一入口生效
     func withoutDisabledLive(_ items: [DYAweme]) -> [DYAweme] {
         // 键名写死成字面量：标签过滤脚本测试单独编译这段，拿不到 DYFeedExtras
@@ -2075,7 +2101,7 @@ final class DYFeedModel: ObservableObject {
         let firstScreen = items.isEmpty
         // 平时凑够 3 条就停，不为了凑满再多拉一页：越晚拉，越能用上刚看完、刚点赞的
         let enough = firstScreen ? 1 : 3
-        var added = fill(want)
+        var added = place(want)
         do {
             var pages = 0
             while added < enough && pages < 8 && (hasMore || items.isEmpty) {
@@ -2084,19 +2110,15 @@ final class DYFeedModel: ObservableObject {
                 pages += 1
                 let seen = Set(items.map(\.id)).union(pool.map(\.id))
                 let fresh = unseen(allowedRecommendations(r.items)).filter { a in !seen.contains(a.id) && (a.play != nil || !a.images.isEmpty || a.live != nil) }
-                // 账号里已点赞/已收藏的，进页面就是选中态
-                for a in fresh {
-                    if a.userDigged == 1 { liked.insert(a.id) }
-                    if a.isCollect == 1 { collected.insert(a.id) }
-                }
+                noteFlags(fresh)
                 pool.append(contentsOf: fresh)
                 hasMore = r.hasMore || !r.items.isEmpty
-                added += fill(want - added)
+                added += place(want - added)
                 // 首屏这一页比例凑不上（全是横屏）也先按原顺序放进来，别为了比例让用户干等
-                if firstScreen, added == 0, !landscapeOnlyActive { added += fill(want, relaxed: true) }
+                if firstScreen, added == 0, !landscapeOnlyActive { added += place(want, relaxed: true) }
             }
             // 竖横凑不齐（如接口连着几页没竖屏）时按原顺序补，横屏限定不放宽
-            if added == 0, !landscapeOnlyActive { added += fill(want, relaxed: true) }
+            if added == 0, !landscapeOnlyActive { added += place(want, relaxed: true) }
             trimPool()
             DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) ratio=\(targetRatio.map { String(format: "%.2f", $0) } ?? "off") landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
@@ -7256,6 +7278,7 @@ extension DYFeedModel {
                 switch try await bridge.favorite(id, add: want) {
                 case .ok:
                     await MainActor.run {
+                        if want { DYShortMix.shared.interest(self.items.first { $0.id == id }, strong: true) }
                         if want { DYCollectPrompt.shared.show(id, owner: .feed) } else { self.showToast("已取消收藏") }
                     }
                 case .notLoggedIn:

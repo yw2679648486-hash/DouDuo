@@ -8,7 +8,7 @@ errs = []
 if "let firstScreen = items.isEmpty" not in body: errs.append("没有区分首屏")
 if not re.search(r"while added < enough &&", body): errs.append("循环仍按 want 凑满")
 if "let enough = firstScreen ? 1 : 3" not in body: errs.append("首屏门槛不是 1 条")
-if not re.search(r"if firstScreen, added == 0, !landscapeOnlyActive \{ added \+= fill\(want, relaxed: true\) \}", body):
+if not re.search(r"if firstScreen, added == 0, !landscapeOnlyActive \{ added \+= place\(want, relaxed: true\) \}", body):
     errs.append("首屏页比例凑不上时没放宽")
 if errs: print("FAIL:", "; ".join(errs)); sys.exit(1)
 print("PASS: first screen returns after the first playable item")
