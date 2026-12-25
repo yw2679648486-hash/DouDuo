@@ -13,6 +13,7 @@ struct DYSettingsScreen: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
     @AppStorage(DYRailStyle.key) private var railStyle = DYRailStyle()
+    @AppStorage(DYFloatingBar.opacityKey) private var barOpacity = 1.0
     @AppStorage(DYPauseMemory.key) private var remembersPause = false
     @AppStorage(DYDuoStatusPrefs.outerShowKey) private var outerStatusShown = false
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
@@ -20,7 +21,6 @@ struct DYSettingsScreen: View {
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
-    @AppStorage(DYDanmakuEntry.key) private var danmakuEntryOn = DYDanmakuEntry.defaultOn
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
     @AppStorage(DYLaunchAutoNext.key) private var launchAutoNext = false
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
@@ -28,11 +28,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYFeedExtras.adKey) private var feedAds = true
     @AppStorage(DYFeedExtras.productKey) private var feedProduct = true
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
-    @State private var danmakuExpanded = false
     @State private var twoFingerExpanded = false
-    @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
-    @AppStorage(DYDanmakuStyle.fontSizeKey) private var danmakuFontSize = DYDanmakuStyle.defaultFontSize
-    @AppStorage(DYDanmakuStyle.opacityKey) private var danmakuOpacity = DYDanmakuStyle.defaultOpacity
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
     @AppStorage("douyin_wide_landscape_v1") private var landscapeOnly = false
     @AppStorage("douyin_portrait_mix_v1") private var portraitMix = false
@@ -64,6 +60,12 @@ struct DYSettingsScreen: View {
                                      subtitle: railStyle.summary) { EmptyView() }
                     }
                     .accessibilityIdentifier("settings.rail")
+                    DDSettingRow(icon: "capsule", tint: DDSettingTint.gray, title: "上下栏不透明度",
+                                 subtitle: "\(Int((barOpacity * 100).rounded()))%") {
+                        Slider(value: $barOpacity, in: DYFloatingBar.opacityRange, step: 0.05)
+                            .frame(width: 150)
+                            .accessibilityIdentifier("settings.bars.opacity")
+                    }
                 } header: { Text("界面") }
 
                 Section {
@@ -147,43 +149,16 @@ struct DYSettingsScreen: View {
 
                 Section {
                     DDSettingRow(icon: "text.bubble.fill", tint: DDSettingTint.orange, title: "显示弹幕") {
-                        HStack(spacing: 10) {
-                            if danmakuEnabled {
-                                DDFoldChevron(expanded: $danmakuExpanded, id: "settings.danmaku.expand")
-                            }
-                            Toggle("显示弹幕", isOn: $danmakuEnabled).labelsHidden().tint(Color(uiColor: .systemGreen))
-                                .accessibilityIdentifier("douyin.danmaku.enabled")
-                        }
+                        Toggle("显示弹幕", isOn: $danmakuEnabled).labelsHidden().tint(Color(uiColor: .systemGreen))
+                            .accessibilityIdentifier("douyin.danmaku.enabled")
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { if danmakuEnabled { withAnimation(DYMotion.select) { danmakuExpanded.toggle() } } }
-                    if danmakuEnabled, danmakuExpanded {
-                        DDSettingRow(icon: "line.3.horizontal.decrease", tint: DDSettingTint.orange, title: "弹幕密度") {
-                            Picker("弹幕密度", selection: $density) {
-                                ForEach(DYDanmakuPolicy.Density.allCases) { Text($0.title).tag($0.rawValue) }
-                            }
-                            .labelsHidden()
-                            .accessibilityIdentifier("douyin.danmaku.density")
-                        }
-                        .padding(.leading, 16)
-                        DDSettingRow(icon: "textformat.size", tint: DDSettingTint.orange, title: "弹幕字体大小", subtitle: "\(Int(danmakuFontSize.rounded())) pt") {
-                            Slider(value: $danmakuFontSize, in: DYDanmakuStyle.fontSizeRange, step: 1)
-                                .frame(width: 150)
-                                .accessibilityIdentifier("douyin.danmaku.fontSize")
-                        }
-                        .padding(.leading, 16)
-                        DDSettingRow(icon: "circle.lefthalf.filled", tint: DDSettingTint.orange, title: "弹幕透明度", subtitle: "\(Int((danmakuOpacity * 100).rounded()))%") {
-                            Slider(value: $danmakuOpacity, in: DYDanmakuStyle.opacityRange, step: 0.05)
-                                .frame(width: 150)
-                                .accessibilityIdentifier("douyin.danmaku.opacity")
-                        }
-                        .padding(.leading, 16)
+                    NavigationLink {
+                        DYDanmakuSettingsScreen()
+                    } label: {
+                        DDSettingRow(icon: "slider.horizontal.3", tint: DDSettingTint.orange, title: "弹幕设置",
+                                     subtitle: "不透明度、字号、密度、屏蔽词") { EmptyView() }
                     }
-                    DDSettingRow(icon: "character.bubble", tint: DDSettingTint.orange, title: "「弹」按钮",
-                                 subtitle: "在博主名上方显示发弹幕快捷按钮") {
-                        Toggle("「弹」按钮", isOn: $danmakuEntryOn).labelsHidden().tint(Color(uiColor: .systemGreen))
-                            .accessibilityIdentifier("settings.danmakuEntry")
-                    }
+                    .accessibilityIdentifier("settings.danmaku")
                 } header: { Text("弹幕") }
 
                 Section {

@@ -138,7 +138,6 @@ struct DYMoreBubbleView: View {
 
     private func tile(_ item: DYConceptMoreItem) -> some View {
         let on = item.isOn == true
-        let accent = theme.accent.color(for: scheme)
         return Button {
             if item.closes { DYMoreBubble.close() }
             item.action()
@@ -148,9 +147,10 @@ struct DYMoreBubbleView: View {
             VStack(spacing: 6) {
                 Image(systemName: item.icon)
                     .font(.system(size: 20, weight: .medium, design: .rounded))
-                    .foregroundStyle(on ? accent : theme.media.onMedia.color(for: scheme))
+                    .foregroundStyle(on ? .black : theme.media.onMedia.color(for: scheme))
                     .frame(width: 46, height: 46)
-                    .background(Circle().fill(on ? accent.opacity(0.22) : theme.media.onMedia.color(for: scheme).opacity(0.1)))
+                    // 开着的整颗反白，和长按面板一致
+                    .background(Circle().fill(on ? .white : theme.media.onMedia.color(for: scheme).opacity(0.1)))
                 Text(item.title)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(on ? 1 : 0.85))

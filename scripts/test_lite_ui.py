@@ -20,24 +20,32 @@ CLASSIC_PAGE = FEED[FEED.index("struct DYClassicVideoPage:"):]
 
 HARNESS = r"""
 var s = DYRailStyle()
-precondition(DYRailStyle.Button.allCases.allSatisfy { s.shows($0) && s.opacity($0) == 1 } && s.showsCounts, "默认全部显示")
+precondition(DYRailStyle.Button.allCases.allSatisfy { s.shows($0) } && s.opacity == 1 && s.showsCounts, "默认全部显示")
 s.setShown(false, for: .share)
-s.setOpacity(0.55, for: .like)
-s.setOpacity(0, for: .comments)
+s.setOpacity(0.55)
 s.showsCounts = false
-precondition(s.opacity(.comments) == DYRailStyle.opacityRange.lowerBound, "调不到完全看不见")
 let back = DYRailStyle(rawValue: s.rawValue)!
-precondition(back.rawValue == s.rawValue && !back.shows(.share) && back.shows(.like) && !back.showsCounts, "存取一致")
-precondition(abs(back.opacity(.like) - 0.55) < 0.001 && back.opacity(.author) == 1)
+precondition(back == s && !back.shows(.share) && back.shows(.like) && !back.showsCounts && abs(back.opacity - 0.55) < 0.001, "存取一致")
 precondition(s.summary.contains("分享") && !DYRailStyle().summary.contains("已屏蔽"))
-s.setShown(true, for: .share)
-precondition(s.shows(.share))
-s.setOpacityForAll(0.7)
-precondition(DYRailStyle.Button.allCases.allSatisfy { abs(s.opacity($0) - 0.7) < 0.001 })
-let junk = DYRailStyle(rawValue: "nope:0:10,like:0,,collect:1:abc")!
-precondition(!junk.shows(.like) && junk.shows(.collect) && junk.opacity(.collect) == 1 && junk.showsCounts, "坏值不影响其他按钮")
+s.setOpacity(0); precondition(s.opacity == DYRailStyle.opacityRange.lowerBound, "调不到完全看不见")
+s.setOpacity(.nan); precondition(s.opacity == DYRailStyle.opacityRange.lowerBound)
+s.setShown(true, for: .share); precondition(s.shows(.share))
+let old = DYRailStyle(rawValue: "author:1:100,like:0:60,comments:1:80,collect:1:80,share:1:80,counts:0")!
+precondition(abs(old.opacity - 0.8) < 0.001 && !old.shows(.like) && !old.showsCounts, "旧的每颗单独存：屏蔽照旧，不透明度取平均")
+let junk = DYRailStyle(rawValue: "nope:0:10,like:0,,collect:1:abc,opacity:x")!
+precondition(!junk.shows(.like) && junk.shows(.collect) && junk.opacity == 1 && junk.showsCounts, "坏值不影响其他按钮")
 print("rail style passed")
 """
+
+
+def run_swift(source):
+    """编译并运行一小段真实代码，最后一行要打印 ok"""
+    with tempfile.TemporaryDirectory(prefix="douyin-lite-") as tmp:
+        path, exe = Path(tmp) / "main.swift", Path(tmp) / "t.exe"
+        path.write_text(source, encoding="utf-8")
+        subprocess.run(["swiftc", str(path), "-o", str(exe)], check=True)
+        out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
+    assert out.strip().endswith("ok"), out
 
 
 class LiteUI(unittest.TestCase):
@@ -56,7 +64,8 @@ class LiteUI(unittest.TestCase):
         self.assertNotIn("ddMediaGlass", rail)
         self.assertNotIn("actionCapsule", FEED)
         self.assertIn("allCases.filter { railStyle.shows($0) }", CLASSIC_PAGE)
-        self.assertIn(".opacity(railStyle.opacity(b))", CLASSIC_PAGE)
+        self.assertIn(".opacity(railStyle.opacity)", CLASSIC_PAGE)
+        self.assertEqual(RAIL.count("Slider("), 1, "只留一个统一的不透明度")
         self.assertIn("DYRailStyleScreen()", SETTINGS)
         self.assertNotIn("capsuleLeft", CLASSIC_PAGE)
 
@@ -64,12 +73,23 @@ class LiteUI(unittest.TestCase):
         bar = DOCK[DOCK.index("struct DYClassicBottomBar: View"):DOCK.index("struct DYActiveVideoActionsKey")]
         order = [bar.index(k) for k in ('item("首页"', 'label("更多"', "immersiveButton\n                    item(", 'item("消息"', 'item("我"')]
         self.assertEqual(order, sorted(order), "首页 更多 隐藏界面 消息 我")
-        self.assertIn(".glassEffect(.regular.interactive(), in: .capsule)", bar)
+        self.assertIn(".modifier(DYBarGlass(shape: .capsule))", bar)
+        self.assertIn("content.glassEffect(.regular.interactive(), in: shape)", DOCK)
+        self.assertEqual(CLASSIC_SCREEN.count("DYBarGlass(shape:"), 2, "上栏和搜索键跟着一起变")
+        self.assertIn("$barOpacity, in: DYFloatingBar.opacityRange", SETTINGS)
         self.assertNotIn(".fill(.bar)", bar)
+        # 滑块先动、页面后换：图层动画立刻提交，不等整页排完
+        pick = bar[bar.index("private func select("):][:760]
+        self.assertLess(pick.index("pill.slide(to:"), pick.index("asyncAfter"))
+        self.assertLess(pick.index("asyncAfter"), pick.index("else { onSelect(target) }"))
+        self.assertIn("CATransaction.flush()", read("DYSlidingPill.swift"))
+        self.assertNotIn("matchedGeometryEffect", bar)
+        self.assertIn("if target == .home, mainTab == .home { tapChannel(tab) } else { mainTab = target }", FEED, "在首页再点首页 = 刷新")
+        self.assertIn("if tapped == nil { onSelect(target) }", bar)
         top = CLASSIC_SCREEN[CLASSIC_SCREEN.index("private var topBar: some View"):][:2600]
         self.assertIn("ForEach(DYClassicChannelDrag.order", top)
-        self.assertLess(top.index(".glassEffect("), top.index("headerSearch"), "搜索单独在玻璃胶囊右侧")
-        self.assertIn("in: .circle)", CLASSIC_SCREEN[CLASSIC_SCREEN.index("private var headerSearch"):][:900])
+        self.assertLess(top.index("DYBarGlass("), top.index("headerSearch"), "搜索单独在玻璃胶囊右侧")
+        self.assertIn("shape: .circle)", CLASSIC_SCREEN[CLASSIC_SCREEN.index("private var headerSearch"):][:900])
         self.assertIn("? 0 : DYFloatingBar.top)", CLASSIC_SCREEN)
 
     def test_mine_toolbar_is_settings(self):
@@ -111,21 +131,82 @@ class LiteUI(unittest.TestCase):
         self.assertIn("DYLaunchAutoNext.apply()", (ROOT / "DouDuo/DouDuoApp.swift").read_text())
         self.assertIn('Toggle("打开时自动连播", isOn: $launchAutoNext)', SETTINGS)
 
-    def test_mobile_feed_is_optional(self):
-        src = (ROOT / "DouDuo/DYMobileFeed.swift").read_text()
-        feed = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+    def test_mobile_feed(self):
+        src = read("DYMobileFeed.swift")
         self.assertIn("?? .web", src, "默认网页版")
-        fetch = feed[feed.index("func fetchFeed()"):][:300]
+        self.assertEqual(re.findall(r"case (web|mobile\b.*)", src[:src.index("static let key")]), ["web", 'mobile = "mobileAccount"'], "没有不带账号的选项")
+        fetch = FEED[FEED.index("func fetchFeed()"):][:300]
         self.assertLess(fetch.index("fetchMobileFeed()"), fetch.index("refreshIndex += 1"), "手机端拿不到就接着走网页版")
-        # 登录信息：只在选了带账号时读、只带白名单里的几项、不跟跳转、不进日志
-        self.assertIn("if source == .mobileAccount { cookie = accountCookie(", src)
+        # 登录信息：没登录不请求、只带白名单里的几项、不跟跳转、不进日志、开启前先问
+        self.assertIn("guard !cookie.isEmpty else { DYMobileFeedStatus.shared.text = Problem.noLogin.text; return nil }", src)
         self.assertIn("completionHandler(nil)", src)
-        self.assertIn("if next == .mobileAccount { confirmsAccount = true }", src)
+        self.assertIn("if next == .mobile { confirmsAccount = true }", src)
         for line in src.splitlines():
             if "log(" in line:
                 self.assertNotIn("cookie", line)
-        life = (ROOT / "DouDuo/DYFeedLifecycle.swift").read_text()
-        self.assertIn(".onChange(of: feedSource) { _, _ in host.feedSourceChanged() }", life)
+                self.assertNotIn("account)", line)
+        self.assertIn(".onChange(of: feedSource) { _, _ in host.feedSourceChanged() }", read("DYFeedLifecycle.swift"))
+        # 安卓参数和标识要成对，否则只给热门池或空
+        part = src[src.index("    nonisolated static let device:"):src.index("    private static func checkAccount")].replace("nonisolated ", "")
+        head = src[src.index("    nonisolated static let host"):src.index("    enum Problem")].replace("nonisolated ", "")
+        run_swift("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\nenum M {\n" + head + part + "}\n" + r"""
+let r = M.feedRequest(cookie: "sessionid=a", first: true)
+let q = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)!.queryItems!
+func v(_ n: String) -> String? { q.first { $0.name == n }?.value }
+precondition(r.url!.absoluteString.hasPrefix("https://" + M.host + "/aweme/v1/feed/?"))
+precondition(v("device_platform") == "android" && v("ac") == "wifi" && v("device_type") != nil && v("resolution") != nil)
+precondition(r.value(forHTTPHeaderField: "User-Agent")!.hasPrefix("com.ss.android.ugc.aweme/" + v("version_code")!))
+precondition(Set(q.map(\.name)).count == q.count && v("pull_type") == "0")
+precondition(r.value(forHTTPHeaderField: "Cookie") == "sessionid=a")
+precondition(M.accountCookie(["sessionid": "x", "msToken": "secret", "sid_tt": "", "uid_tt": "u"]) == "sessionid=x; uid_tt=u")
+func b(_ s: String) -> Bool? { M.recognizes(Data(s.utf8)) }
+precondition(b("{\"status_code\":8,\"user\":null}") == false)
+precondition(b("{\"status_code\":0,\"user\":{\"uid\":\"1\"}}") == true)
+precondition(b("{\"status_code\":0,\"user\":null}") == nil && b("") == nil && b("<html>") == nil && b("{\"status_code\":2154}") == nil)
+print("ok")
+""")
+
+    def test_danmaku_settings_and_block(self):
+        run_swift(read("DYDanmakuBlock.swift") + r"""
+var b = DYDanmakuBlock()
+precondition(!b.blocks(key: DYDanmakuBlock.key("随便")), "没有词就都不屏蔽")
+precondition(b.add(" 前方高能 ") == .added && b.add("前方 高能") == .duplicate && b.add("  ") == .invalid && b.add("ABC") == .added)
+precondition(b.add(String(repeating: "长", count: 31)) == .invalid)
+precondition(b.blocks(key: DYDanmakuBlock.key("注意！前 方高能啦")) && b.blocks(key: DYDanmakuBlock.key("ａｂｃ走起")))
+precondition(!b.blocks(key: DYDanmakuBlock.key("高能")))
+let back = DYDanmakuBlock(rawValue: b.rawValue)!
+precondition(back == b && back.words == ["前方高能", "ABC"], "存取一致")
+b.remove("abc"); precondition(b.words == ["前方高能"] && !b.blocks(key: "abc"))
+precondition(DYDanmakuBlock(rawValue: "")!.words.isEmpty)
+print("ok")
+""")
+        page, engine = read("DYDanmakuSettings.swift"), read("DYDanmakuEngine.swift")
+        for token in ("DYDanmakuStyle.opacityKey", "DYDanmakuStyle.fontSizeKey", "DYDanmakuPolicy.densityKey", "DYDanmakuBlock.storageKey", 'Text("弹幕屏蔽")'):
+            self.assertIn(token, page)
+        self.assertIn("DYDanmakuSettingsScreen()", SETTINGS)
+        entry = FEED[FEED.index("struct DYDanmakuEntryButton: View"):][:1400]
+        self.assertIn(".onLongPressGesture(minimumDuration: 0.4) { settingsOpen = true }", entry)
+        self.assertIn("DYDanmakuSettingsSheet()", entry)
+        self.assertIn("if blocked.blocks(key: key) { done.insert(d.id); continue }", engine)
+        for user in (EXTRAS, read("DYTouchpad.swift")):
+            self.assertIn("opacity: CGFloat(opacitySetting), blocked: block)", user)
+
+    def test_danmaku_bar_sits_on_keyboard(self):
+        dock = read("DYKeyboardDock.swift")
+        fn = dock[dock.index("    nonisolated static func lift("):dock.index("    func body(content:")].replace("nonisolated ", "")
+        run_swift("import Foundation\nenum K { static let gap: CGFloat = 8\n" + fn + "}\n" + r"""
+precondition(K.lift(areaBottom: 926, keyboardTop: nil, rest: 80) == 80)
+precondition(K.lift(areaBottom: 926, keyboardTop: 529, rest: 80) == 405, "外层没让位：自己让")
+precondition(K.lift(areaBottom: 529, keyboardTop: 529, rest: 80) == 8, "外层让过了：只留 8")
+precondition(K.lift(areaBottom: 500, keyboardTop: 529, rest: 80) == 8)
+print("ok")
+""")
+        self.assertEqual(FEED.count(".modifier(DYKeyboardDock(rest:"), 2)
+
+    def test_option_switches_are_obvious(self):
+        panel = read("DYVideoOptionsPanel.swift")
+        self.assertEqual(panel.count("Self.fill(on:"), 2)
+        self.assertNotIn(".black.opacity(selected", panel)
 
 
 if __name__ == "__main__":

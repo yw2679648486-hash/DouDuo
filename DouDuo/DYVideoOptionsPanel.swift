@@ -79,9 +79,9 @@ struct DYVideoOptionsPanel: View {
                                     } label: {
                                         Text(rate.formatted(.number.precision(.fractionLength(0...2))))
                                             .font(.subheadline.weight(abs(playbackRate - rate) < 0.01 ? .semibold : .regular))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(Self.ink(on: abs(playbackRate - rate) < 0.01))
                                             .frame(maxWidth: .infinity, minHeight: 44)
-                                            .background(.black.opacity(abs(playbackRate - rate) < 0.01 ? 0.30 : 0.12), in: .capsule)
+                                            .background(Self.fill(on: abs(playbackRate - rate) < 0.01), in: .capsule)
                                             .contentShape(Rectangle())
                                     }
                                     .accessibilityLabel(rate == 1 ? "正常速度" : "\(rate.formatted()) 倍速")
@@ -151,18 +151,24 @@ struct DYVideoOptionsPanel: View {
         Button(action: action) {
             VStack(spacing: 8) {
                 Image(systemName: icon).font(.title3)
-                Text(title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+                    .symbolVariant(selected ? .fill : .none)
+                Text(title).font(.caption.weight(selected ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(Self.ink(on: selected))
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(.black.opacity(selected ? 0.30 : 0.12), in: RoundedRectangle(cornerRadius: 18))
+            .background(Self.fill(on: selected), in: RoundedRectangle(cornerRadius: 18))
             .padding(.horizontal, 3)
             .contentShape(Rectangle())
         }
+        .animation(DYMotion.quick, value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
         .accessibilityIdentifier(id)
         .accessibilityValue(selected ? "开启" : "关闭")
     }
 
+    /// 开着的整块反色（深色外观下白底黑字，浅色外观下黑底白字），和关着的一眼分得开
+    private static func fill(on: Bool) -> Color { on ? Color(uiColor: .label) : Color(uiColor: .label).opacity(0.08) }
+    private static func ink(on: Bool) -> Color { Color(uiColor: on ? .systemBackground : .label) }
 }
 
 private extension View {

@@ -25,7 +25,7 @@ enum DYDanmakuStyle {
     static let defaultFontSize: Double = 17
     static let fontSizeRange: ClosedRange<Double> = 14...20
     static let defaultOpacity: Double = 0.95
-    static let opacityRange: ClosedRange<Double> = 0.3...1.0
+    static let opacityRange: ClosedRange<Double> = 0.1...1.0
     static let laneHeight: CGFloat = 32
     /// 一条弹幕从右边进屏到左边完全出屏用的时间：短的偏慢、长的偏快（抖音观感）
     /// 过屏时长按长度线性插值：屏宽的弹幕约 8.5s，宽度为屏宽 60% 以上的长弹幕约 6.0s
@@ -42,6 +42,8 @@ enum DYDanmakuStyle {
 /// 一条正在屏上飞的弹幕
 private struct DYFlying {
     let id: String
+    /// 整理过的文字，加了屏蔽词要认得出来
+    let key: String
     let layer: CALayer
     let width: CGFloat
     let lane: Int
@@ -74,6 +76,7 @@ final class DYDanmakuEngineView: UIView {
     private var clock = DYDanmakuClock()
     private var fontSize: CGFloat = CGFloat(DYDanmakuStyle.defaultFontSize)
     private var textOpacity: CGFloat = CGFloat(DYDanmakuStyle.defaultOpacity)
+    private var blocked = DYDanmakuBlock()
     private var lanes = 0
     private var lastT: Double = -1
     private var deduplicate = true
@@ -97,21 +100,33 @@ final class DYDanmakuEngineView: UIView {
 
     func update(items: [DYDanmaku], clock c: DYDanmakuClock, regionTop: CGFloat, regionHeight: CGFloat,
                 lanes l: Int, density: DYDanmakuPolicy.Density, deduplicate dd: Bool,
-                fontSize fs: CGFloat, opacity op: CGFloat) {
+                fontSize fs: CGFloat, opacity op: CGFloat, blocked words: DYDanmakuBlock) {
         let jumped = c.epoch != clock.epoch
         clock = c
         lanes = l
         deduplicate = dd
-        // 字号 / 透明度变了：已缓存的弹幕图片作废，之后出场的按新设置重新绘制
-        if fs != fontSize || op != textOpacity {
+        // 字号变了：已缓存的弹幕图片作废，之后出场的按新字号重新绘制
+        if fs != fontSize {
             fontSize = fs
-            textOpacity = op
             images.removeAll(); sizes.removeAll()
             renderGen &+= 1; rendering.removeAll(); prerenderedTo = 0
         }
         maxPerSecond = density.maxPerSecond * 3   // 抖音密度：每秒能出的条数比原来宽
         CATransaction.begin(); CATransaction.setDisableActions(true)
         clip.frame = CGRect(x: 0, y: regionTop, width: bounds.width, height: regionHeight)
+        // 不透明度直接改在图层上：屏上的马上跟着变，图也不用重画
+        if op != textOpacity {
+            textOpacity = op
+            for f in flying { f.layer.opacity = Float(op) }
+        }
+        if words != blocked {
+            blocked = words
+            flying.removeAll { f in
+                guard words.blocks(key: f.key) else { return false }
+                f.layer.removeFromSuperlayer(); pool.append(f.layer)
+                return true
+            }
+        }
         CATransaction.commit()
         if DDPerfExperiment.off("DANMAKU") {
             // 只停显示链路不够：update 仍会 render，屏上的字还会换。对照开关要清掉已画的层。
@@ -159,9 +174,9 @@ final class DYDanmakuEngineView: UIView {
         let todo = queue[from..<end].filter { images[$0.id] == nil && !rendering.contains($0.id) }
         guard !todo.isEmpty else { return }
         for d in todo { rendering.insert(d.id) }
-        let fs = fontSize, op = textOpacity, gen = renderGen, scale = window?.screen.scale ?? 3
+        let fs = fontSize, gen = renderGen, scale = window?.screen.scale ?? 3
         Self.renderQueue.async { [weak self] in
-            let out = todo.map { ($0.id, Self.draw($0.text, fontSize: fs, opacity: op, scale: scale)) }
+            let out = todo.map { ($0.id, Self.draw($0.text, fontSize: fs, scale: scale)) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 for (id, _) in out { self.rendering.remove(id) }
@@ -287,6 +302,7 @@ final class DYDanmakuEngineView: UIView {
             if t - d.offset > DYDanmakuStyle.maxDelay { done.insert(d.id); dropped += 1; continue }   // 太迟了，丢掉
             let key = DYDanmakuPolicy.normalized(d.text)
             if key.isEmpty { continue }
+            if blocked.blocks(key: key) { done.insert(d.id); continue }
             if deduplicate, let last = lastShown[key], d.offset - last < 10 { done.insert(d.id); continue }
             if spawnedAt.count >= maxPerSecond { cursor -= 1; break }   // 这一秒满了，下一帧再看
             let size = measure(d)
@@ -301,10 +317,11 @@ final class DYDanmakuEngineView: UIView {
             layer.anchorPoint = .zero
             layer.contentsScale = UIScreen.main.scale
             layer.contents = image(for: d)
+            layer.opacity = Float(textOpacity)
             layer.bounds = CGRect(origin: .zero, size: size)
             layer.position = CGPoint(x: screen, y: CGFloat(lane) * DYDanmakuStyle.laneHeight)
             clip.addSublayer(layer)
-            flying.append(DYFlying(id: d.id, layer: layer, width: size.width, lane: lane, born: t, speed: speed, screen: screen))
+            flying.append(DYFlying(id: d.id, key: key, layer: layer, width: size.width, lane: lane, born: t, speed: speed, screen: screen))
             lastShown[key] = d.offset
             done.insert(d.id)
             spawnedAt.append(t)
@@ -343,21 +360,21 @@ final class DYDanmakuEngineView: UIView {
     private func image(for d: DYDanmaku) -> CGImage? {
         if let i = images[d.id] { return i }
         if images.count > 800 { images.removeAll(); sizes.removeAll() }
-        let r = Self.draw(d.text, fontSize: fontSize, opacity: textOpacity, scale: window?.screen.scale ?? 3)
+        let r = Self.draw(d.text, fontSize: fontSize, scale: window?.screen.scale ?? 3)
         images[d.id] = r.image
         sizes[d.id] = r.size
         return r.image
     }
 
     /// 画一条弹幕的文字图（任意线程可调）。标准色域就够：弹幕是白字，不需要广色域缓冲
-    nonisolated private static func draw(_ s: String, fontSize: CGFloat, opacity: CGFloat, scale: CGFloat) -> (image: CGImage?, size: CGSize) {
+    nonisolated private static func draw(_ s: String, fontSize: CGFloat, scale: CGFloat) -> (image: CGImage?, size: CGSize) {
         let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
         let shadow = NSShadow()
         shadow.shadowColor = UIColor.black.withAlphaComponent(0.7)
         shadow.shadowBlurRadius = 1.5
         shadow.shadowOffset = CGSize(width: 0, height: 1)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: UIColor.white.withAlphaComponent(opacity), .shadow: shadow,
+            .font: font, .foregroundColor: UIColor.white, .shadow: shadow,
         ]
         let text = s as NSString
         let size = text.size(withAttributes: attrs)
@@ -394,12 +411,13 @@ struct DYDanmakuLiveSurface: UIViewRepresentable {
     let deduplicate: Bool
     var fontSize: CGFloat = CGFloat(DYDanmakuStyle.defaultFontSize)
     var opacity: CGFloat = CGFloat(DYDanmakuStyle.defaultOpacity)
+    var blocked = DYDanmakuBlock()
 
     func makeUIView(context: Context) -> DYDanmakuEngineView { DYDanmakuEngineView() }
     func updateUIView(_ v: DYDanmakuEngineView, context: Context) {
         v.update(items: items, clock: clock, regionTop: regionTop, regionHeight: regionHeight,
                  lanes: lanes, density: density, deduplicate: deduplicate,
-                 fontSize: fontSize, opacity: opacity)
+                 fontSize: fontSize, opacity: opacity, blocked: blocked)
     }
     static func dismantleUIView(_ v: DYDanmakuEngineView, coordinator: ()) { v.stop() }
 }

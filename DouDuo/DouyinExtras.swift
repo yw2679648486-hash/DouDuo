@@ -941,10 +941,7 @@ enum DYDanmakuPolicy {
         return Region(top: top, bottom: bottom, lanes: Int(min(CGFloat(density.maxLanes), available)))
     }
 
-    static func normalized(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
-            .split(whereSeparator: { $0.isWhitespace }).joined()
-    }
+    static func normalized(_ text: String) -> String { DYDanmakuBlock.key(text) }
 
     static func layout(_ items: [DYDanmaku], w: CGFloat, lanes: Int, speed: CGFloat,
                        density: Density, deduplicate: Bool) -> [Placed] {
@@ -1061,6 +1058,7 @@ struct DYDanmakuLayer: View {
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDanmakuStyle.fontSizeKey) private var fontSizeSetting = DYDanmakuStyle.defaultFontSize
     @AppStorage(DYDanmakuStyle.opacityKey) private var opacitySetting = DYDanmakuStyle.defaultOpacity
+    @AppStorage(DYDanmakuBlock.storageKey) private var block = DYDanmakuBlock()
     private let deduplicate = DYDanmakuPolicy.deduplicate
 
     private var renderItems: [DYDanmaku] {
@@ -1084,7 +1082,7 @@ struct DYDanmakuLayer: View {
             DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,
                                  regionHeight: max(0, region.bottom - region.top), lanes: lanes,
                                  density: density, deduplicate: deduplicate,
-                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting))
+                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting), blocked: block)
                 .frame(width: g.size.width, height: g.size.height)
         }
         .allowsHitTesting(false)

@@ -11,7 +11,7 @@ def check(ok, msg):
 
 check("struct DDSettingRow" in s and "RoundedRectangle(cornerRadius: 7, style: .continuous)" in s, "图标行与 GuoDuo 同款")
 check('Picker("视频背景", selection: $letterboxStyle)' in s and "DYVideoAmbient" not in s, "视频背景一行选完（封面模糊 / 暗 / 深灰 / 纯黑）")
-check("if danmakuEnabled, danmakuExpanded {" in s and "DDFoldChevron(expanded: $danmakuExpanded" in s, "弹幕细项默认折叠，开着弹幕才能展开")
+check('Toggle("显示弹幕"' in s and "DYDanmakuSettingsScreen()" in s and "DYDanmakuStyle.opacityKey" not in s, "弹幕细项收进「弹幕设置」一页")
 check("if twoFingerExpanded {" in s and "DDFoldChevron(expanded: $twoFingerExpanded" in s, "双指手势四个方向默认折叠")
 for gone in ("DYNativeSwitchScreen()", "DYDiagnosticsExport", 'Text("调试")', 'Text("诊断")'):
     check(gone not in s, f"设置页已去掉：{gone}")

@@ -136,6 +136,9 @@ enum DYFloatingBar {
     static let reserve: CGFloat = 50
     static let maxWidth: CGFloat = 420
     static let headerHeight: CGFloat = 44
+    /// 上下栏一起调的不透明度（设置 → 界面）
+    static let opacityKey = "douyin_bars_opacity_v1"
+    static let opacityRange: ClosedRange<Double> = 0.2...1
 }
 
 @MainActor @Observable
@@ -199,6 +202,23 @@ struct DYHiddenWhilePlaying: ViewModifier {
     }
 }
 
+/// 悬浮上下栏的玻璃底，按「上下栏不透明度」整块变淡。100% 时就是系统玻璃原样。
+struct DYBarGlass<S: Shape>: ViewModifier {
+    let shape: S
+    @AppStorage(DYFloatingBar.opacityKey) private var stored = 1.0
+    private var opacity: Double { min(1, max(DYFloatingBar.opacityRange.lowerBound, stored)) }
+
+    func body(content: Content) -> some View {
+        if opacity > 0.99 {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content
+                .opacity(opacity)
+                .background { shape.fill(.clear).glassEffect(.regular, in: shape).opacity(opacity) }
+        }
+    }
+}
+
 /// 悬浮在页面上的玻璃底栏：首页 / 更多 / 隐藏界面 / 消息 / 我。
 /// 隐藏界面（沉浸）时整条收起，只剩一颗退出键，播放中跟着淡出。
 @available(iOS 27.1, *)
@@ -212,8 +232,11 @@ struct DYClassicBottomBar: View {
     let moreItems: () -> [DYConceptMoreItem]
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    @Namespace private var selection
+    /// 点下去先滑过去的那一格；页面真正换好后清掉
+    @State private var tapped: DYMainTab?
+    @State private var pill = DYSlidingPillModel()
 
+    private var shown: DYMainTab { tapped ?? tab }
     private var overVideo: Bool { tab == .home }
     private var ink: Color { overVideo ? .white : Color.primary }
 
@@ -222,7 +245,7 @@ struct DYClassicBottomBar: View {
             if immersive {
                 immersiveButton
                     .frame(width: DYFloatingBar.height, height: DYFloatingBar.height)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .modifier(DYBarGlass(shape: .circle))
                     .modifier(DYHiddenWhilePlaying(enabled: true))
             } else {
                 HStack(spacing: 0) {
@@ -234,10 +257,14 @@ struct DYClassicBottomBar: View {
                     item("消息", .messages, badge: unread)
                     item("我", .mine)
                 }
+                .background {
+                    DYSlidingPill(model: pill, slot: Self.slot(shown), slots: 5,
+                                  color: overVideo || scheme == .dark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.1))
+                }
                 .padding(4)
                 .frame(maxWidth: DYFloatingBar.maxWidth)
                 .frame(height: DYFloatingBar.height)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .modifier(DYBarGlass(shape: .capsule))
             }
         }
         // 盖在视频上时玻璃保持暗色，其他页跟 App 外观走
@@ -245,9 +272,35 @@ struct DYClassicBottomBar: View {
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
         .animation(DYMotion.fade, value: immersive)
-        .animation(DYMotion.select, value: tab)
+        .animation(DYMotion.select, value: shown)
+        .onChange(of: tab) { _, now in if tapped == now { tapped = nil } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.bottomBar")
+    }
+
+    /// 从左数第几格：首页 / 更多 / 隐藏界面 / 消息 / 我
+    private static func slot(_ tab: DYMainTab) -> Int {
+        switch tab {
+        case .home: 0
+        case .messages: 3
+        case .mine: 4
+        }
+    }
+
+    /// 换页要排一整页内容，会占住主线程。先让滑块动起来、文字亮起来，隔一帧再换页
+    private func select(_ target: DYMainTab) {
+        guard target != shown else {
+            // 已经在这一页又点了一次（首页 = 刷新）；还在换过来的路上就不算
+            if tapped == nil { onSelect(target) }
+            return
+        }
+        pill.slide(to: Self.slot(target))
+        tapped = target
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            // 连着点了两格，只换到最后点的那一格
+            guard tapped == target else { return }
+            if target == tab { tapped = nil } else { onSelect(target) }
+        }
     }
 
     private func label(_ title: String, selected: Bool) -> some View {
@@ -256,18 +309,12 @@ struct DYClassicBottomBar: View {
             .foregroundStyle(ink.opacity(selected ? 1 : 0.78))
             .lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if selected {
-                    Capsule().fill(ink.opacity(overVideo ? 0.2 : 0.1))
-                        .matchedGeometryEffect(id: "tab", in: selection)
-                }
-            }
             .contentShape(Rectangle())
     }
 
     private func item(_ title: String, _ target: DYMainTab, badge: Int = 0) -> some View {
-        Button { onSelect(target) } label: {
-            label(title, selected: tab == target)
+        Button { select(target) } label: {
+            label(title, selected: shown == target)
                 .overlay {
                     if badge > 0 {
                         Text(badge > 99 ? "99+" : String(badge))
@@ -283,7 +330,7 @@ struct DYClassicBottomBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("douyin.tab.\(target)")
-        .accessibilityValue(tab == target ? "已选择" : "")
+        .accessibilityValue(shown == target ? "已选择" : "")
     }
 
     private var immersiveButton: some View {

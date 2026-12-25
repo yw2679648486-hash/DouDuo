@@ -180,6 +180,7 @@ private struct DYTouchpadDanmakuLayer: View {
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDanmakuStyle.fontSizeKey) private var fontSizeSetting = DYDanmakuStyle.defaultFontSize
     @AppStorage(DYDanmakuStyle.opacityKey) private var opacitySetting = DYDanmakuStyle.defaultOpacity
+    @AppStorage(DYDanmakuBlock.storageKey) private var block = DYDanmakuBlock()
     var body: some View {
         GeometryReader { g in
             let density = DYDanmakuPolicy.Density(rawValue: densityRaw) ?? .standard
@@ -189,7 +190,7 @@ private struct DYTouchpadDanmakuLayer: View {
             let lanes = min(cap, Int(height / DYDanmakuStyle.laneHeight))
             DYDanmakuLiveSurface(items: items, clock: clock, regionTop: top, regionHeight: height,
                                  lanes: lanes, density: .dense, deduplicate: deduplicate,
-                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting))
+                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting), blocked: block)
                 .frame(width: g.size.width, height: g.size.height)
         }
         .allowsHitTesting(false)

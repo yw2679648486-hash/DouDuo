@@ -139,7 +139,8 @@ class DanmakuPolicyTests(unittest.TestCase):
             cls.temp = tempfile.TemporaryDirectory(prefix=".danmaku-regression-", dir=ROOT)
             tmp = Path(cls.temp.name)
             swift = tmp / "main.swift"
-            swift.write_text("import Foundation\n" + model.group(0) + "\n" + policy + "\n" + HARNESS,
+            block = (SOURCE.parent / "DYDanmakuBlock.swift").read_text(encoding="utf-8")
+            swift.write_text("import Foundation\n" + block + "\n" + model.group(0) + "\n" + policy + "\n" + HARNESS,
                              encoding="utf-8")
             binary = tmp / "danmaku-tests"
             result = subprocess.run(["swiftc", "-module-cache-path", str(tmp / "module-cache"),

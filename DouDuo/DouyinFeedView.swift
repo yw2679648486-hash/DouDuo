@@ -786,17 +786,18 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         return (p.items, p.hasMore)
     }
 
-    /// 设置里选了手机端推荐时先走这里。没选、被拦或拿到空的都返回 nil，由网页版推荐顶上。
+    /// 设置里选了手机端推荐时先走这里。没选、被拦、全是重复的都返回 nil，由网页版推荐顶上。
     private func fetchMobileFeed() async -> (items: [DYAweme], hasMore: Bool)? {
-        let source = DYRecommendSource.current
-        guard source != .web, let text = await DYMobileFeed.fetch(source) else { return nil }
+        guard DYRecommendSource.current == .mobile, let text = await DYMobileFeed.fetch() else { return nil }
         guard let out = await DYNativeJS.shared.run(prelude: Self.requestJS, body: Self.mobileFeedJS, args: ["text": text], name: "mobile/feed"),
               let page = try? JSONDecoder().decode(DYFeedPage.self, from: Data(out.utf8)), !page.items.isEmpty else {
-            DYMobileFeed.finish(source, ok: false, note: "map-empty")
+            DYMobileFeed.fail(.refused("空"))
             return nil
         }
-        DYMobileFeed.finish(source, ok: true, note: page.diag ?? "-")
-        return (page.items, true)
+        let new = DYMobileFeed.fresh(page.items.map(\.id))
+        guard !new.isEmpty else { DYMobileFeed.fail(.repeats); return nil }
+        DYMobileFeed.succeed("new=\(new.count)/\(page.items.count) \(page.diag ?? "-")")
+        return (page.items.filter { new.contains($0.id) }, true)
     }
 
     /// 真点赞 / 取消喜欢（网页签名 SDK 或原生票据签名，禁止静默吞掉 200 空回执）
@@ -1473,12 +1474,11 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     private static let tabFeedJS = tabFeedRequestJS + feedMapJS
 
     /// 手机端推荐：响应已经由 DYMobileFeed 拿到（text），这里只做裁剪，字段和网页版同名。
-    /// 手机端给的直连 CDN 能直接播，比跳转地址少绕一到两次；直连放前面，跳转地址留给 playAlt 兜底（直连几小时后过期）。
+    /// 播放地址和网页版一样用跳转地址：能按「视频线路」重新分配节点，也不会几小时后过期。
     private static let mobileFeedJS = #"""
     const r = { s: 200, t: text, u: '' };
     const d = parse(text);
     if (!d) return JSON.stringify({ status: 0, items: [], hasMore: false, msg: null, diag: 'mobile bad-json' });
-    const redirects = {};
     // 手机端的直播卡片没有 hls_pull_url_map，HLS 地址只在 SDK 数据里，补成网页版的样子
     const liveNames = { md: 'SD2', ld: 'SD1', sd: 'SD2', hd: 'HD1', uhd: 'FULL_HD1', origin: 'FULL_HD1' };
     for (const a of (d.aweme_list || [])) {
@@ -1503,17 +1503,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       // 有些视频的 1080p 只以 adapt_lowest_ 档名给出，不是弱网档：比别的档都清楚时改掉档名，免得被当弱网档跳过
       const top = Math.max(0, ...rates.filter(g => withAudio(g) && !weakGear(g)).map(resOf));
       for (const g of rates) if (weakGear(g) && resOf(g) > top) g.gear_name = g.gear_name.replace(/adapt_lowest_|lower_?/ig, '');
-      const br = bestRate(v);
-      if (br) redirects[String(a.aweme_id)] = pickRedirect(br.play_addr.url_list);
-      for (const g of rates) {
-        const direct = (g.play_addr.url_list || []).filter(u => !u.includes('/aweme/v1/play/'));
-        if (direct.length) g.play_addr.url_list = direct;
-      }
-      // 默认地址只有跳转的，会被当成首选；换成同一档的直连
-      if (br && redirects[String(a.aweme_id)] && pickPlay(br.play_addr.url_list) && !pickRedirect(br.play_addr.url_list) && !(a.images || []).length)
-        v.play_addr = Object.assign({}, v.play_addr, { url_list: br.play_addr.url_list });
     }
-    const finish = x => (redirects[x.id] ? Object.assign(x, { playAlt: redirects[x.id] }) : x);
+    const finish = x => x;
     """# + feedMapJS
 
     private static let tabFeedRequestJS = #"""
@@ -4032,7 +4023,8 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             } else if !DYClassicBarState.shared.hidden.contains(mainTab) {
                 DYClassicBottomBarHost(tab: mainTab, unread: noticeUnread, immersive: cleanScreen && mainTab == .home,
                                    onSelect: { target in
-                                       mainTab = target
+                                       // 已经在首页再点「首页」：刷新当前频道，和再点一次顶栏的频道名一样
+                                       if target == .home, mainTab == .home { tapChannel(tab) } else { mainTab = target }
                                    },
                                    onImmersive: {
                                        if mainTab != .home { mainTab = .home }
@@ -4416,7 +4408,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                 .font(.system(size: 19, weight: .semibold))
                 .frame(width: DYFloatingBar.headerHeight, height: DYFloatingBar.headerHeight)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
+                .modifier(DYBarGlass(shape: .circle))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("搜索")
@@ -4463,7 +4455,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             }
             .padding(4)
             .frame(height: DYFloatingBar.headerHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .modifier(DYBarGlass(shape: .capsule))
             .animation(DYMotion.select, value: highlightedChannel)
             .layoutPriority(1)
             Spacer(minLength: 0)
@@ -4844,7 +4836,7 @@ struct DYUpstreamVideoPage: View {
         }
         .overlay(alignment: .bottom) {
             if dm.showInput, rootRailTab == nil || onBack != nil {
-                DYDanmakuBar(model: dm, focused: $danmakuFocused, onSend: sendDanmaku).padding(.bottom, max(insets.bottom, 12) + 6)
+                DYDanmakuBar(model: dm, focused: $danmakuFocused, onSend: sendDanmaku).modifier(DYKeyboardDock(rest: max(insets.bottom, 12) + 6))
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: liked) { old, new in !old && new }
@@ -5248,7 +5240,7 @@ struct DYClassicVideoPage: View {
     @Environment(\.dyClassicBottomBar) private var bottomBar
     @Environment(\.duoInlineVideoNavigation) private var inlineNavigation
     @Environment(\.dyConceptChrome) private var conceptChrome
-    /// 右侧按钮：哪些不显示、各自的不透明度（设置 → 右侧按钮）
+    /// 右侧按钮：哪些不显示、整列的不透明度（设置 → 右侧按钮）
     @AppStorage(DYRailStyle.key) private var railStyle = DYRailStyle()
     @AppStorage(DYDuoStatusPrefs.alignOuterKey) private var alignOuter = false
     @AppStorage(DYDuoStatusPrefs.alignInnerKey) private var alignInner = true
@@ -5505,7 +5497,7 @@ struct DYClassicVideoPage: View {
         .preference(key: DYTouchpadActionsKey.self,
                     value: isCurrent && !inlineNavigation ? DYTouchpadActions(id: item.id, view: AnyView(actions(fg).padding(.vertical, 8).themeShadow(.mediaLabel))) : nil)
         .overlay(alignment: .bottom) {
-            if dm.showInput { DYDanmakuBar(model: dm, focused: $danmakuFocused, onSend: sendDanmaku).padding(.bottom, max(insets.bottom, 0) + 4) }
+            if dm.showInput { DYDanmakuBar(model: dm, focused: $danmakuFocused, onSend: sendDanmaku).modifier(DYKeyboardDock(rest: max(insets.bottom, bottomBar) + 8)) }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: liked) { old, new in !old && new }
         .dyBottomSheet(isPresented: $showShare, kind: .share) {
@@ -5649,7 +5641,7 @@ struct DYClassicVideoPage: View {
         return DYVideoToolbarActions(
             avatarImage: authorImage, authorName: item.author.name,
             onAuthor: guardedAuthor, follow: followBadge,
-            showsAuthor: railStyle.shows(.author), authorOpacity: railStyle.opacity(.author),
+            showsAuthor: railStyle.shows(.author), authorOpacity: railStyle.opacity,
             like: button(.like), comments: button(.comments), collect: button(.collect), share: button(.share),
             boost: item.images.isEmpty ? boost : nil
         )
@@ -5698,7 +5690,7 @@ struct DYClassicVideoPage: View {
                 railItem(b, DYFormat.count(item.stats.share), tint: fg) { showShare = true }
             }
         }
-        .opacity(railStyle.opacity(b))
+        .opacity(railStyle.opacity)
     }
 
     /// 概念模式按钮列：博主头像 + 实心图标（无底板），列中心对齐屏幕中心。尺寸由 layout 给（矮屏自动收）。
@@ -7542,7 +7534,7 @@ enum DYTikTokBar {
     static func bottom(_ inset: CGFloat) -> CGFloat { max(inset - 12, 12) }
 }
 
-/// 博主名上面的「弹」：点了弹出发弹幕输入框
+/// 博主名上面的「弹」：点一下弹出发弹幕输入框，长按打开弹幕设置
 enum DYDanmakuEntry {
     static let key = "douyin_danmaku_entry_v1"
     static let defaultOn = true
@@ -7551,13 +7543,20 @@ enum DYDanmakuEntry {
 struct DYDanmakuEntryButton: View {
     let foreground: Color
     let action: () -> Void
+    @State private var settingsOpen = false
     var body: some View {
-        Button(action: action) {
-            Text("弹").font(.system(size: 15, weight: .bold)).foregroundStyle(foreground)
-                .frame(width: 34, height: 34).ddMediaGlassCircle()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("发弹幕")
-        .accessibilityIdentifier("douyin.danmaku.entry")
+        Text("弹").font(.system(size: 15, weight: .bold)).foregroundStyle(foreground)
+            .frame(width: 34, height: 34).ddMediaGlassCircle()
+            .contentShape(Circle())
+            .onTapGesture(perform: action)
+            .onLongPressGesture(minimumDuration: 0.4) { settingsOpen = true }
+            .sensoryFeedback(.impact(weight: .medium), trigger: settingsOpen) { _, open in open }
+            .sheet(isPresented: $settingsOpen) { DYDanmakuSettingsSheet() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("发弹幕")
+            .accessibilityAction { action() }
+            .accessibilityAction(named: "弹幕设置") { settingsOpen = true }
+            .accessibilityIdentifier("douyin.danmaku.entry")
     }
 }

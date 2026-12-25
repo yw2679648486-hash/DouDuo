@@ -146,8 +146,11 @@ class MenuPolicyTests(unittest.TestCase):
     def test_danmaku_settings_only_in_settings_screen(self):
         self.assertNotIn("struct DYDanmakuOptions", EXTRAS)
         screen = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
-        for token in ('Toggle("显示弹幕"', 'Picker("弹幕密度"'):
+        page = (ROOT / "DouDuo/DYDanmakuSettings.swift").read_text()
+        for token in ('Toggle("显示弹幕"', "DYDanmakuSettingsScreen()"):
             self.assertIn(token, screen)
+        for token in ('Toggle("显示弹幕"', 'Picker("弹幕密度"'):
+            self.assertIn(token, page)
 
     def test_settings_paths_and_duration_preferences(self):
         # 刷新推荐 / 弹幕 / 界面都在设置页；经典底栏「更多」= 概念「更多」的开关 + 设置
@@ -173,7 +176,7 @@ class MenuPolicyTests(unittest.TestCase):
             self.assertNotIn(gone, screen)
         for token in ("DYLetterboxFill.key",
                       "DYHashtagFilterScreen(currentTags: [], embedded: true)",
-                      '"douyin_danmaku_v1"', "DYDanmakuPolicy.densityKey",
+                      '"douyin_danmaku_v1"',
                       "DYStorageScreen(", "DYOfflineDownloadScreen(candidateSource:", "DDUpdateChecker.repoURL",
                       "DDAppVersion.display", "DDChromeMode.key"):
             self.assertIn(token, screen)

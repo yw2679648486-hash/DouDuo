@@ -99,7 +99,8 @@ struct DYDanmakuBar: View {
             .accessibilityIdentifier("douyin.danmaku.send")
             Button { model.showInput = false; focused.wrappedValue = false } label: {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 40)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(.black.opacity(0.6)))   // 亮画面上也看得见
             }
             .accessibilityIdentifier("douyin.danmaku.close")
         }

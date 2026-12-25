@@ -71,7 +71,8 @@ class TikTokConceptMode(unittest.TestCase):
         settings = (ROOT / 'DouDuo' / 'DYSettingsScreen.swift').read_text()
         for gone in ('settings.navTint', 'settings.navSlots', 'settings.duoAlignInner', 'settings.duoAlignOuter', 'settings.chrome'):
             self.assertNotIn(gone, settings, "只留经典界面，概念版的设置不再出现")
-        self.assertLess(settings.index('douyin.danmaku.opacity'), settings.index('settings.danmakuEntry'))
+        page = (ROOT / 'DouDuo' / 'DYDanmakuSettings.swift').read_text()
+        self.assertLess(page.index('douyin.danmaku.opacity'), page.index('settings.danmakuEntry'))
         self.assertIn('header: { Text("弹幕") }', settings)
 
     def test_nav_tint_setting(self):
