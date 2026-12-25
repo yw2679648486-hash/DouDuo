@@ -354,7 +354,7 @@ extension DYRecommendFeedHost {
             feed.finishedOfflineID = id
             return false
         }
-        return continueOnlineAfterOfflineVideo(id)
+        return DYCommentPlayback.holdsCurrent ? false : continueOnlineAfterOfflineVideo(id)
     }
 
     private func continueOnlineAfterOfflineVideo(_ id: String) -> Bool {
@@ -443,16 +443,22 @@ extension DYRecommendFeedHost {
                 feed.finishedOfflineID = id
                 showToast("离线视频已播完")
             }
-        } else if i + 1 < feed.items.count {
-            advance(from: id, to: feed.items[i + 1].id)
+        } else if let next = nextAutoItem(after: i) {
+            advance(from: id, to: next.id)
         } else {
             Task {
                 await feed.loadMore(bridge)
-                if currentID == id, let j = currentIndex, j + 1 < feed.items.count {
-                    advance(from: id, to: feed.items[j + 1].id)
+                if currentID == id, let j = currentIndex, let next = nextAutoItem(after: j) {
+                    advance(from: id, to: next.id)
                 }
             }
         }
+    }
+
+    /// 评论区开着时跳过直播间：直播没有评论，切过去评论区会空着
+    private func nextAutoItem(after i: Int) -> DYAweme? {
+        let rest = feed.items.dropFirst(i + 1)
+        return DYCommentPlayback.isOpen ? rest.first { $0.live == nil } : rest.first
     }
 
     /// 画中画小窗连播（DYPiPChain）：某条之后的下一条；到尾就先补一页。离线播放不走小窗连播

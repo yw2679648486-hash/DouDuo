@@ -5965,6 +5965,14 @@ struct DYCommentPanel: View {
     @State private var imageDraft: DYCommentImageDraft?
     @State private var imageUploaded: DYImageXUploadResult?
     @State private var imageLoading = false
+    @State private var showPhotoPicker = false
+    /// 告诉播放器：评论区开着 / 正忙，播完先别换视频（见 DYCommentPlayback）
+    @State private var playHold = DYCommentHold()
+    private var isBusy: Bool {
+        let composing = inputFocused || showEmoji || showAt || sending || showPhotoPicker || imageLoading || showRelogin
+        let pendingChoice = replyTo != nil || imageDraft != nil || deletingComment != nil || confirmResend != nil
+        return composing || pendingChoice
+    }
     @State private var digged: Set<String> = []
     @State private var diggShown: [String: Int] = [:]
     @Environment(\.dyOpenSearch) private var openSearch
@@ -6075,6 +6083,9 @@ struct DYCommentPanel: View {
             if usesClassicComments { classicBody } else { upstreamBody }
         }
         .environment(\.colorScheme, scheme)
+        .onAppear { playHold.open = onClose != nil }
+        .onDisappear { playHold.open = false; playHold.busy = false }
+        .onChange(of: isBusy, initial: true) { _, busy in playHold.busy = busy }
         .accessibilityValue(usesClassicComments ? "经典评论" : "上游评论")
         .dyReloginSheet(isPresented: $showRelogin, bridge: bridge) { ok in
             sendErr = ok ? "已核验账号资料；评论权限未确认，草稿已保留，请勿连续重发" : "未完成账号核验；原登录和草稿未自动清理"
@@ -6362,7 +6373,7 @@ struct DYCommentPanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("douyin.comment.at")
-                PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
+                Button { showPhotoPicker = true } label: {
                     Image(systemName: "photo").font(.body)
                         .foregroundStyle(imageDraft != nil ? theme.accent.color(for: scheme) : .themeTextSecondary)
                 }
@@ -6370,6 +6381,7 @@ struct DYCommentPanel: View {
                 .disabled(sending)
                 .accessibilityLabel("添加图片")
                 .accessibilityIdentifier("douyin.comment.image")
+                .photosPicker(isPresented: $showPhotoPicker, selection: $pickedPhoto, matching: .images, photoLibrary: .shared())
                 .onChange(of: pickedPhoto) { _, item in
                     guard let item else { return }
                     Task { await loadCommentImage(item) }
@@ -7013,6 +7025,7 @@ struct DYCommentPanel: View {
         guard !loading, hasMore else { return }
         loading = true
         defer { loading = false }
+        if total == 0 { total = aweme.stats.comment }   // 换视频时标题先换成新的条数
         do {
             let first = cursor == 0 && items.isEmpty
             let ins = first ? focus.map { f in [f.parentCid, f.cid].compactMap { $0 }.joined(separator: ",") } : nil
@@ -7045,6 +7058,7 @@ struct DYCommentPanel: View {
 struct DYCommentMedia: View {
     let comment: DYComment
     @State private var viewer: DYCommentViewerTarget?
+    @State private var playHold = DYCommentHold()
 
     private var pics: [DYCommentImage] { comment.images ?? [] }
 
@@ -7053,6 +7067,7 @@ struct DYCommentMedia: View {
         content.dyPhotoViewer(Binding(
             get: { viewer.map { t in DYPhotoViewerTarget(urls: t.images.compactMap { URL(string: $0.full) }, start: t.start, tapToClose: true) } },
             set: { if $0 == nil { viewer = nil } }))
+            .onChange(of: viewer != nil) { _, viewing in playHold.busy = viewing }
     }
 
     private var content: some View {

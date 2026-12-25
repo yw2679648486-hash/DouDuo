@@ -21,6 +21,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0"); self.end_headers()
 class S(socketserver.ThreadingTCPServer):
     allow_reuse_address = True; daemon_threads = True
+    def handle_error(self, *_): pass   # 客户端提前断开很正常；后台线程往 stderr 写会让 Python 退出时崩
 srv = S(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 MAIN = r'''
@@ -69,7 +70,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     exe = pathlib.Path(d) / "t.exe"
     r = subprocess.run(["swiftc", "-swift-version", "5", str(f), "-o", str(exe)], capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
-    r = subprocess.run([str(exe), str(srv.server_address[1])], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    for _ in range(4):   # Windows 版 Foundation 处理跳转偶尔自己崩（HTTPURLProtocol.swift），只为这个重来
+        asked.clear()
+        r = subprocess.run([str(exe), str(srv.server_address[1])], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if "HTTPURLProtocol.swift" not in r.stderr: break
     assert r.returncode == 0 and "LINE OK" in r.stdout, r.stdout + r.stderr
 assert all(c is None for *_, c in asked), "问节点时不能带登录信息"
 assert len([1 for v, *_ in asked if v == "normal"]) == 3, "分配正常时每条线路只问一次"

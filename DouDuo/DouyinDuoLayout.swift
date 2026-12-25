@@ -780,6 +780,7 @@ struct DYCommentSheet: View {
 
     var body: some View {
         DYCommentPanel(bridge: bridge, aweme: aweme, onClose: onClose, focus: focus)
+            .id(aweme.id)   // 换视频就换一份评论；少了它，连播后还显示上一条的
             .dyDisableVerticalToolbar()
     }
 }

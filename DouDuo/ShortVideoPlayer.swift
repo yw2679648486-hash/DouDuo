@@ -278,7 +278,12 @@ final class PageLife {
     var generation = 0
     /// 播完要做的事：每次渲染都更新。播放结束回调在建播放器时就挂好了，
     /// 直接读结构体里的 onEnded 会一直是挂回调那一刻的值，中途开关自动连播不生效。
-    var onEnded: (() -> Void)?
+    /// 评论区开着、该循环当前这条时读出来是 nil，等于没开自动连播。
+    var onEnded: (() -> Void)? {
+        get { DYCommentPlayback.holdsCurrent ? nil : next }
+        set { next = newValue }
+    }
+    private var next: (() -> Void)?
 }
 
 /// 极简模式：长按圆形模块入口时，让当前视频页把左下角的作者和标题临时显示出来（松手消失）。

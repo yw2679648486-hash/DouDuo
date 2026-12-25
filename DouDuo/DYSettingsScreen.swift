@@ -20,6 +20,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DDFrameRateCap.key) private var cap60 = false
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
     @AppStorage(DYCommentTone.key) private var commentTone = DYCommentTone.defaultTone
+    @AppStorage(DYCommentPlayback.key) private var commentPlayback = DYCommentPlayback.defaultMode
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
@@ -158,6 +159,14 @@ struct DYSettingsScreen: View {
                             .accessibilityIdentifier("settings.launch.autonext")
                     }
                     .onChange(of: launchAutoNext) { _, _ in DYLaunchAutoNext.apply() }
+                    DDSettingRow(icon: "text.bubble.fill", tint: DDSettingTint.orange, title: "看评论时",
+                                 subtitle: commentPlayback.detail) {
+                        Picker("看评论时", selection: $commentPlayback) {
+                            ForEach(DYCommentPlayback.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.commentPlayback")
+                    }
                     DDSettingRow(icon: "pause.fill", tint: DDSettingTint.orange, title: "记住暂停状态",
                                  subtitle: remembersPause ? "暂停过的视频，划走再回来仍是暂停" : "划走再回来会自动继续播放") {
                         Toggle("记住暂停状态", isOn: $remembersPause).labelsHidden().tint(Color(uiColor: .systemGreen))
