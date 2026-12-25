@@ -5,7 +5,8 @@ import Foundation
 /// 思路按抖音公开的「推荐优先级 = 行为概率 × 行为价值」简化：
 /// - 看了多少只和「差不多长的视频」比（长视频看 30 秒和短视频看 30 秒不是一回事），比平时看得多才算喜欢；
 /// - 点赞、收藏、关注这类动作比看完更有分量，「不感兴趣」最重；
-/// - 同时记长期（两周减半）和刚刚（40 分钟减半）两份，刚看的马上起作用，偶尔看一条不会改掉长期口味。
+/// - 同时记长期（两周减半）和刚刚（40 分钟减半）两份，以长期为主：多看一条只挪一点点，不会马上换口味；
+/// - 同一类刚连着推了好几条时划走，多半是腻了，不当成不喜欢。
 /// 只存在本机，按账号分开，不上传。
 struct DYTaste: Codable, Equatable {
     struct Stat: Codable, Equatable {
@@ -13,6 +14,8 @@ struct DYTaste: Codable, Equatable {
         var ss = 0.0, sn = 0.0
         var t: TimeInterval = 0
     }
+    /// 以前喜欢的短视频：隔一阵拿去找相关的，免得老兴趣被忘掉
+    struct Loved: Codable, Equatable { var id: String; var type: String; var t: TimeInterval }
     struct Creator: Codable, Equatable { var sec: String; var name: String }
 
     enum Action: String {
@@ -22,7 +25,7 @@ struct DYTaste: Codable, Equatable {
             switch self {
             case .like: 1.5
             case .collect: 2
-            case .comment: 0.5
+            case .comment: 0.3
             case .dislike: -3
             }
         }
@@ -42,6 +45,8 @@ struct DYTaste: Codable, Equatable {
     private(set) var watched = 0
     /// 从「喜欢」「收藏」里打底用了几条；nil = 还没打底
     private(set) var seeded: Int?
+    /// nil = 172 以前的记录，要重新从「喜欢」「收藏」里补一次
+    private(set) var loved: [Loved]?
 
     /// 还不了解这个人时，各种长度的视频一般看几成
     private static let usual: [[Double]] = [
@@ -59,7 +64,7 @@ struct DYTaste: Codable, Equatable {
 
     /// 从一条视频离开。返回 -1（比平时划走得都快）到 1（比平时看得都多）；不该算的返回 nil
     @discardableResult
-    mutating func watch(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, now: Date = Date()) -> Double? {
+    mutating func watch(_ a: DYAweme, played: Double, finished: Bool, auto: Bool = false, tired: Bool = false, now: Date = Date()) -> Double? {
         guard a.live == nil, a.isAd != true, a.images.isEmpty, a.duration > 0, played.isFinite, played >= 0.3 else { return nil }
         var part = min(played / a.duration, 2)
         if finished { part = max(part, 1) }
@@ -72,14 +77,15 @@ struct DYTaste: Codable, Equatable {
         fractions[b].append(part)
         if fractions[b].count > 40 { fractions[b].removeFirst() }
         watched += 1
-        learn(a, r, weight: auto ? Self.autoWeight : 1, now: now)
+        learn(a, r, weight: auto ? Self.autoWeight : 1, now: now, tired: tired && r < 0)
+        if r >= 0.7 { love(a, now) }
         return r
     }
 
     mutating func act(_ a: DYAweme, _ action: Action, now: Date = Date()) {
         guard a.live == nil else { return }
         learn(a, action.value, now: now)
-        if action.value > 1 { remember(a) }
+        if action.value > 1 { remember(a); love(a, now) }
     }
 
     /// 关注的是人，不代表某一条的内容
@@ -94,7 +100,20 @@ struct DYTaste: Codable, Equatable {
             learn(a, 1, weight: 0.5, now: now, short: false)
             remember(a)
         }
-        seeded = (seeded ?? 0) + items.count
+        // 列表是新的在前，倒着放进去，留下的是最近喜欢的
+        for a in items.reversed() { love(a, now) }
+        if loved == nil { loved = [] }
+        seeded = items.count
+    }
+
+    /// 每种类型最多记 6 条，一种类型刷得再多也不会把别的挤掉
+    private mutating func love(_ a: DYAweme, _ now: Date) {
+        guard a.live == nil, a.images.isEmpty, a.isAd != true, a.duration > 0, a.duration <= 90, let type = Self.typeKey(a) else { return }
+        var list = (loved ?? []).filter { $0.id != a.id }
+        list.append(Loved(id: a.id, type: type, t: now.timeIntervalSince1970))
+        if list.filter({ $0.type == type }).count > 6, let i = list.firstIndex(where: { $0.type == type }) { list.remove(at: i) }
+        if list.count > 150 { list.removeFirst() }
+        loved = list
     }
 
     private mutating func remember(_ a: DYAweme) {
@@ -106,18 +125,19 @@ struct DYTaste: Codable, Equatable {
         }
     }
 
-    private mutating func learn(_ a: DYAweme, _ r: Double, weight: Double = 1, now: Date, short: Bool = true) {
-        for k in Self.categoryKeys(a) + Self.topicKeys(a) { add(k, r, weight, now: now, short: short) }
-        add(Self.creatorKey(a), r, weight, now: now, short: short)
+    private mutating func learn(_ a: DYAweme, _ r: Double, weight: Double = 1, now: Date, short: Bool = true, tired: Bool = false) {
+        let long = tired ? 0.3 : 1
+        for k in Self.categoryKeys(a) + Self.topicKeys(a) { add(k, r, weight, now: now, short: short, long: long) }
+        add(Self.creatorKey(a), r, weight, now: now, short: short, long: long)
         if stats.count > Self.keep + 100 { prune(now) }
     }
 
-    private mutating func add(_ key: String?, _ r: Double, _ w: Double, now: Date, short: Bool) {
+    private mutating func add(_ key: String?, _ r: Double, _ w: Double, now: Date, short: Bool, long: Double = 1) {
         guard let key else { return }
         var s = decayed(key, now)
-        // 越近的越算数：长期大约看最近 30 次，刚刚大约看最近 6 次，不然看得多了口味就改不动了
-        let l = pow(0.97, w), q = pow(0.84, w)
-        s.ls = s.ls * l + r * w; s.ln = s.ln * l + w
+        // 越近的越算数：长期大约看最近 60 次，刚刚大约看最近 10 次，不然看得多了口味就改不动了
+        let wl = w * long, l = pow(0.985, wl), q = pow(0.9, w)
+        s.ls = s.ls * l + r * wl; s.ln = s.ln * l + wl
         if short { s.ss = s.ss * q + r * w; s.sn = s.sn * q + w }
         stats[key] = s
     }
@@ -144,21 +164,40 @@ struct DYTaste: Codable, Equatable {
     static func categoryKeys(_ a: DYAweme) -> [String] {
         (a.categories ?? []).prefix(3).enumerated().map { "\($0.offset + 1):\($0.element)" }
     }
+    /// 打散、「我的喜好」按哪一级算：第二级（宠物猫），没有就第一级
+    static func typeKey(_ a: DYAweme) -> String? {
+        let k = categoryKeys(a)
+        return k.count > 1 ? k[1] : k.first
+    }
     static func topicKeys(_ a: DYAweme) -> [String] {
         Array(Set((a.hashtagNames ?? []).prefix(6).map { "#" + $0.lowercased() })).sorted()
     }
     static func creatorKey(_ a: DYAweme) -> String? { a.author.uid.flatMap { $0.isEmpty ? nil : "a:" + $0 } }
 
     /// 有多喜欢这一条：0 = 说不准，正 = 喜欢，负 = 不喜欢
-    func score(_ a: DYAweme, now: Date = Date()) -> Double {
-        0.6 * liking(a, now, \.ls, \.ln, trust: 1) + 0.6 * liking(a, now, \.ss, \.sn, trust: 0.5)
+    /// near：没怎么看过的大类，先按「喜欢这些的人多半也喜欢」来猜
+    func score(_ a: DYAweme, near: Double = 0, now: Date = Date()) -> Double {
+        0.9 * liking(a, now, \.ls, \.ln, trust: 1, near: near) + 0.3 * liking(a, now, \.ss, \.sn, trust: 1.5)
     }
 
-    private func liking(_ a: DYAweme, _ now: Date, _ sum: KeyPath<Stat, Double>, _ n: KeyPath<Stat, Double>, trust: Double) -> Double {
+    /// 长期有多喜欢这一类（key 见 categoryKeys）
+    func liking(of key: String, now: Date = Date()) -> Double {
+        let s = decayed(key, now)
+        return s.ls / (s.ln + 4)
+    }
+
+    /// 各个大类长期喜欢多少，用来推「相近的类型」
+    func topLevel(now: Date = Date()) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for k in stats.keys where k.hasPrefix("1:") { out[String(k.dropFirst(2))] = liking(of: k, now: now) }
+        return out
+    }
+
+    private func liking(_ a: DYAweme, _ now: Date, _ sum: KeyPath<Stat, Double>, _ n: KeyPath<Stat, Double>, trust: Double, near: Double = 0) -> Double {
         // 分类从大到小：小分类看得少就先按大分类猜，看得多了以自己的为准
-        var category = 0.0
+        var category = near
         for (i, k) in Self.categoryKeys(a).enumerated() {
-            let s = decayed(k, now), prior = (i == 0 ? 4.0 : i == 1 ? 3.0 : 2.0) * trust
+            let s = decayed(k, now), prior = (i == 0 ? 8.0 : i == 1 ? 6.0 : 4.0) * trust
             category = (s[keyPath: sum] + prior * category) / (s[keyPath: n] + prior)
         }
         let topics = Self.topicKeys(a).map { decayed($0, now) }.filter { $0[keyPath: n] >= 0.3 }
@@ -170,8 +209,7 @@ struct DYTaste: Codable, Equatable {
 
     /// 这类内容见过多少（两周内）：见得少的留给「探索」
     func familiarity(_ a: DYAweme, now: Date = Date()) -> Double {
-        let keys = Self.categoryKeys(a)
-        guard let key = keys.count > 1 ? keys[1] : keys.first else { return .infinity }
+        guard let key = Self.typeKey(a) else { return .infinity }
         return decayed(key, now).ln
     }
 
@@ -184,6 +222,15 @@ struct DYTaste: Codable, Equatable {
             guard s.ln >= 1 else { return nil }
             return Entry(name: String(k.dropFirst(prefix.count)), value: s.ls / (s.ln + 3), count: Int(s.ln.rounded()))
         }.sorted { ($0.value, $0.name) > ($1.value, $1.name) }
+    }
+
+    /// 导出用：大类、小类各喜欢多少、看过几条
+    func summary(now: Date = Date()) -> [String: [Double]] {
+        var out: [String: [Double]] = [:]
+        for k in stats.keys where k.hasPrefix("1:") || k.hasPrefix("2:") {
+            out[k] = [(liking(of: k, now: now) * 100).rounded() / 100, (decayed(k, now).ln * 10).rounded() / 10]
+        }
+        return out
     }
 
     /// 喜欢的作者（按喜欢程度），用来看看他们还发了什么

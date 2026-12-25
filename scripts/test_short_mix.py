@@ -116,7 +116,7 @@ has("guard n > 0, !landscapeOnlyActive else { return n }" in f, "只看横屏时
 has("DYFeedModel.mixIn = { DYShortMix.shared.weave(" in a, "启动时接上")
 has("DYWatchSignals.shared.reset(); DYShortMix.shared.reset()" in f, "换账号清空")
 has("DYShortMix.shared.refill(bridge, level: feed.plan == nil ? .current : .normal)" in h[h.index("func focusCurrent()"):h.index("func refillIfStuck")], "换条时备货")
-has("DYShortMix.shared.disliked(id)" in h and "DYShortMix.shared.interest(item, strong: false)" in w and "DYShortMix.shared.interest(item, strong: true)" in x and "DYShortMix.shared.interest(self.items.first" in f, "看完、点赞、收藏、不感兴趣都接上")
+has("DYShortMix.shared.disliked(id)" in h and "DYShortMix.shared.interest(item, strong: false, auto: left.auto)" in w and "DYShortMix.shared.interest(item, strong: true)" in x and "DYShortMix.shared.interest(self.items.first" in f, "看完、点赞、收藏、不感兴趣都接上")
 rj = x[x.index("static let relatedJS"):x.index("static let emojiJS")]
 has("'/aweme/v1/web/aweme/related/?'" in rj and "'GET'" in rj and "POST" not in rj, "只用网页版的只读接口")
 has('name.contains("/aweme/related/")' in j, "原生请求空着回时换网页再取一次")

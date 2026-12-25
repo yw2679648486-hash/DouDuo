@@ -34,6 +34,12 @@ struct DYFeedStatsScreen: View {
                 } header: { Text("喜好猜得准不准") } footer: {
                     Text("一条你喜欢的和一条不喜欢的放一起，喜欢的那条打分更高的机会。50% 等于瞎猜，越高越准。")
                 }
+                Section {
+                    LabeledContent("抖音网页", value: variety(web))
+                    LabeledContent("本地推荐", value: variety(local))
+                } header: { Text("种类多不多") } footer: {
+                    Text("每 20 条里平均有几种类型；10 条里同一大类最多连着推几条。")
+                }
                 if !local.isEmpty {
                     Section("本地推荐从哪来") {
                         table([("网页推荐", local.filter { $0.k == nil && $0.o == "web" }),
@@ -41,6 +47,8 @@ struct DYFeedStatsScreen: View {
                                ("关注的人", local.filter { $0.k == nil && $0.o == "follow" }),
                                ("喜欢的作者", local.filter { $0.k == nil && $0.o == "creator" }),
                                ("没看过的类型", local.filter { $0.k == "explore" }),
+                               ("相近的类型", local.filter { $0.k == "near" }),
+                               ("好久没推的", local.filter { $0.k == "back" }),
                                ("划走过再试", local.filter { $0.k == "retry" })])
                     }
                 }
@@ -60,7 +68,7 @@ struct DYFeedStatsScreen: View {
                     Button("清空统计", role: .destructive) { asking = true }
                         .accessibilityIdentifier("stats.clear")
                 } footer: {
-                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短和你看了多久、点没点赞，没有标题、作者名和账号。")
+                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短，你看了多久、点没点赞，当时为什么挑中它，还有你对各种类型的喜好；没有标题、作者名和账号。")
                 }
             }
         }
@@ -85,6 +93,10 @@ struct DYFeedStatsScreen: View {
 
     private func hit(_ rows: [DYFeedRow]) -> String {
         DYFeedSummary.hitRate(rows).map { "\(Int(($0 * 100).rounded()))%" } ?? "记录还太少"
+    }
+
+    private func variety(_ rows: [DYFeedRow]) -> String {
+        DYFeedSummary.variety(rows).map { "\(String(format: "%.1f", $0.kinds)) 种，同类最多 \($0.most) 条" } ?? "记录还太少"
     }
 
     private func table(_ groups: [(name: String, rows: [DYFeedRow])]) -> some View {

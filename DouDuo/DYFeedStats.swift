@@ -9,7 +9,7 @@ struct DYFeedRow: Codable, Equatable {
     var e: String
     /// 从哪拿的：web / related / follow / creator
     var o: String
-    /// explore 没看过的类型 / retry 以前老划走、再试一次的
+    /// explore 没看过的类型 / near 相近的类型 / back 好久没推的类型 / retry 以前老划走、再试一次的
     var k: String?
     var c: [String] = []
     var h: [String] = []
@@ -28,6 +28,37 @@ struct DYFeedRow: Codable, Equatable {
     var m = 0
     var x = false
     var v = 0
+    // 172 起多记的，用来查「当时为什么挑中它」；以前的记录里没有
+    /// 挑中时各项的分，顺序见 DYFeedStatsStore.notes
+    var w: [Double]?
+    /// 相关视频：照着哪类视频找来的（old: 开头 = 以前喜欢的）
+    var q: String?
+    /// 同一小类隔了几条才又出现，-1 = 前三十条里没有
+    var g: Int?
+    /// 当时候选里每个大类有几条
+    var l: [String: Int]?
+    /// 看了几次（划回来重看）
+    var n: Int?
+    /// 点赞数取 log10、发布了几天、竖屏 1 横屏 0
+    var y: [Double]?
+    /// 自动连播开着没有（x 是这条是不是自动切走的）
+    var z: Bool?
+}
+
+/// 导出的文件：每条记录 + 当时的设置和喜好，光看文件就能分析
+struct DYFeedExport: Encodable {
+    var build = ""
+    var day = ""
+    var tuning = 0
+    var notes = DYFeedStatsStore.notes
+    var settings: [String: String] = [:]
+    /// 各类型的喜好：[长期喜欢多少, 看过几条]
+    var taste: [String: [Double]] = [:]
+    /// 记着多少条以前喜欢的，按类型
+    var loved: [String: Int] = [:]
+    /// 这次打开以后拉了多少、拿到多少
+    var session: [String: Int] = [:]
+    var rows: [DYFeedRow] = []
 }
 
 /// 一组视频加起来怎样
@@ -50,6 +81,17 @@ struct DYFeedSummary: Equatable {
         seconds = rows.reduce(0) { $0 + $1.p } / Double(count)
         loved = share { !Set($0.a).isDisjoint(with: ["like", "collect", "follow"]) }
         disliked = share { $0.a.contains("dislike") }
+    }
+
+    /// 种类多不多：每 20 条平均有几种小类、10 条里同一大类最多几条
+    static func variety(_ rows: [DYFeedRow]) -> (kinds: Double, most: Int)? {
+        guard rows.count >= 20 else { return nil }
+        var sum = 0, most = 0
+        for i in 0...(rows.count - 20) { sum += Set(rows[i..<(i + 20)].map { $0.c.dropFirst().first ?? $0.c.first ?? "" }).count }
+        for i in 0...(rows.count - 10) {
+            most = max(most, Dictionary(grouping: rows[i..<(i + 10)].compactMap(\.c.first)) { $0 }.values.map(\.count).max() ?? 0)
+        }
+        return (Double(sum) / Double(rows.count - 19), most)
     }
 
     /// 随便拿一条喜欢的和一条不喜欢的，喜欢的那条分数更高的机会：0.5 = 瞎猜，1 = 全猜对。太少的时候不算
@@ -77,7 +119,12 @@ struct DYFeedSummary: Equatable {
 /// 一行一条往文件后面接，不用每次重写整份；都在后台做，不占刷视频的主线程。
 final class DYFeedStatsStore: @unchecked Sendable {
     static let keep = 3000
-    static let maxBytes = 2_000_000
+    static let maxBytes = 5_000_000
+    static let notes = [
+        "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐", "o": "来源 web/related/follow/creator", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
+        "c": "分类，大到小", "h": "话题", "u": "作者代号", "d": "时长秒", "p": "看了几秒", "f": "放到过结尾", "r": "和差不多长的比看得多还是少 -1…1", "s": "看之前猜的喜好分",
+        "a": "动作", "m": "短视频优先几成", "x": "自动连播切走的", "v": "打分规则第几版", "w": "挑中时的分：喜好, 质量, 长短, 好久没出现, 相近, 重复扣分", "q": "相关视频照着哪类找的，old 开头是以前喜欢的",
+        "g": "同小类隔了几条，-1 三十条内没有", "l": "当时候选里各大类几条", "n": "看了几次", "y": "点赞 log10, 发布天数, 竖屏", "z": "自动连播开着"]
     private let queue = DispatchQueue(label: "douduo.feed.stats", qos: .utility)
 
     func append(_ row: DYFeedRow, to file: URL) {
@@ -103,13 +150,13 @@ final class DYFeedStatsStore: @unchecked Sendable {
     func clear(_ file: URL) { queue.async { try? FileManager.default.removeItem(at: file) } }
 
     /// 写一份能发出去的，放在临时文件夹
-    func export(_ file: URL, build: String, day: String) async -> URL? {
+    func export(_ file: URL, _ box: DYFeedExport) async -> URL? {
         await withCheckedContinuation { done in
             queue.async {
-                struct Box: Encodable { let build: String; let rows: [DYFeedRow] }
-                let out = FileManager.default.temporaryDirectory.appendingPathComponent("推荐统计_\(day).json")
-                let rows = Self.read(file)
-                guard !rows.isEmpty, let data = try? JSONEncoder().encode(Box(build: build, rows: rows)),
+                let out = FileManager.default.temporaryDirectory.appendingPathComponent("推荐统计_\(box.day).json")
+                var box = box
+                box.rows = Self.read(file)
+                guard !box.rows.isEmpty, let data = try? JSONEncoder().encode(box),
                       (try? data.write(to: out, options: .atomic)) != nil else { return done.resume(returning: nil) }
                 done.resume(returning: out)
             }

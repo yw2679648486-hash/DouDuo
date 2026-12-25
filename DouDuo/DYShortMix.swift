@@ -54,6 +54,9 @@ final class DYShortMix {
 
     @ObservationIgnored private var strong: [String] = []
     @ObservationIgnored private var weak: [String] = []
+    /// 以前喜欢的（本地推荐给的），和最近看的轮着找
+    @ObservationIgnored private var old: [String] = []
+    @ObservationIgnored private var lastWasOld = true
     @ObservationIgnored private var usedSeeds: Set<String> = []
     @ObservationIgnored private var related: [Candidate] = []
     @ObservationIgnored private var follow: [DYAweme] = []
@@ -70,6 +73,8 @@ final class DYShortMix {
     @ObservationIgnored private var relatedMisses = 0
     @ObservationIgnored private var followAfter = Date.distantPast
     @ObservationIgnored private var followCursor = "0"
+    /// 统计用：找了几次相关视频、几次空着回来
+    @ObservationIgnored private(set) var counts: [String: Int] = [:]
 
     var status: String {
         relatedShown + followShown == 0 ? "" : "本次已混入相关 \(relatedShown) 条、关注 \(followShown) 条"
@@ -83,14 +88,27 @@ final class DYShortMix {
 
     /// 点赞、收藏算明确喜欢（strong），优先拿去找；看完的排在后面。
     /// 照着别的视频找来的，光看完不再接着找，不然会越刷越窄。
-    func interest(_ item: DYAweme?, strong isStrong: Bool) {
+    /// auto：自动连播放完的，排在自己选着看完的后面
+    func interest(_ item: DYAweme?, strong isStrong: Bool, auto: Bool = false) {
         guard let item, Self.isShort(item), !usedSeeds.contains(item.id) else { return }
         if isStrong {
             weak.removeAll { $0 == item.id }
             Self.push(item.id, to: &strong)
         } else if !strong.contains(item.id), (placed[item.id] ?? "").isEmpty {
-            Self.push(item.id, to: &weak)
+            if auto, !weak.isEmpty {
+                if !weak.contains(item.id), weak.count < Self.seedCap { weak.insert(item.id, at: 0) }
+            } else {
+                Self.push(item.id, to: &weak)
+            }
         }
+    }
+
+    /// 找到一批后至少隔几秒再找：本地推荐每批只用两条，不用找那么勤
+    @ObservationIgnored var pace = 15.0
+    var wantsOld: Bool { old.isEmpty }
+    func offer(_ id: String) {
+        guard !usedSeeds.contains(id), !old.contains(id) else { return }
+        old.append(id)
     }
 
     private static func push(_ id: String, to list: inout [String]) {
@@ -100,7 +118,8 @@ final class DYShortMix {
     }
 
     private func nextSeed() -> String? {
-        guard let id = strong.popLast() ?? weak.popLast() else { return nil }
+        guard let id = (lastWasOld ? nil : old.popLast()) ?? strong.popLast() ?? weak.popLast() ?? old.popLast() else { return nil }
+        lastWasOld.toggle()
         usedSeeds.insert(id)
         return id
     }
@@ -174,9 +193,16 @@ final class DYShortMix {
         return seed.isEmpty ? "follow" : "related"
     }
 
-    func drainRelated(_ n: Int) -> [(DYAweme, String)] {
-        let out = related.prefix(max(0, n)).map { ($0.item, $0.seed) }
-        related.removeFirst(out.count)
+    /// 照着同一条找来的几乎全是同一类，每条最多拿 perSeed 个，剩下的不要了
+    func drainRelated(_ n: Int, perSeed: Int = 4) -> [(DYAweme, String)] {
+        var out: [(DYAweme, String)] = [], count: [String: Int] = [:]
+        while out.count < n, !related.isEmpty {
+            let c = related.removeFirst()
+            guard count[c.seed, default: 0] < perSeed else { continue }
+            count[c.seed, default: 0] += 1
+            out.append((c.item, c.seed))
+        }
+        if let last = out.last?.1, count[last] == perSeed { related.removeAll { $0.seed == last } }
         for (a, seed) in out { placed[a.id] = seed }
         return out
     }
@@ -205,6 +231,7 @@ final class DYShortMix {
                 let have = Set(follow.map(\.id))
                 let good = page.items.filter { Self.isShort($0) && !seen($0.id) && placed[$0.id] == nil && !have.contains($0.id) }
                 follow += good
+                counts["follow_items", default: 0] += good.count
                 let more = page.hasMore && !page.items.isEmpty && page.cursor != followCursor
                 followCursor = more ? page.cursor : "0"
                 // 翻到底了：半小时后再从最新的看起
@@ -218,7 +245,7 @@ final class DYShortMix {
         }
 
         guard related.count < 4, now >= relatedAfter else { return }
-        if strong.isEmpty, weak.isEmpty, !triedLikes {
+        if strong.isEmpty, weak.isEmpty, old.isEmpty, !triedLikes {
             // 刚打开还没看过什么：从「喜欢」里随便挑几条短的
             triedLikes = true
             let likes = (try? await bridge.myList(.like, cursor: "0"))?.items ?? []
@@ -233,10 +260,12 @@ final class DYShortMix {
         let have = Set(related.map(\.item.id))
         let good = items.filter { Self.isShort($0) && $0.id != seed && !seen($0.id) && placed[$0.id] == nil && !have.contains($0.id) }
         related += good.map { Candidate(item: $0, seed: seed) }
+        counts["related_asked", default: 0] += 1
+        counts[items.isEmpty ? "related_empty" : "related_items", default: 0] += items.isEmpty ? 1 : good.count
         // 抖音常常空着回：这条先排到最后，过会儿再试
         if items.isEmpty { usedSeeds.remove(seed); weak.insert(seed, at: 0) }
         relatedMisses = items.isEmpty ? relatedMisses + 1 : 0
-        relatedAfter = now.addingTimeInterval(items.isEmpty ? min(300, 15 * pow(2, Double(relatedMisses))) : 15)
+        relatedAfter = now.addingTimeInterval(items.isEmpty ? min(300, 15 * pow(2, Double(relatedMisses))) : pace)
         DYLiveModel.log("DDSHORTMIX related seed=\(seed) n=\(items.count) short=\(good.count) misses=\(relatedMisses)")
     }
 
@@ -244,11 +273,11 @@ final class DYShortMix {
     func reset() {
         generation += 1
         running = false
-        strong = []; weak = []; usedSeeds = []; related = []; follow = []; placed = [:]
+        strong = []; weak = []; old = []; lastWasOld = true; usedSeeds = []; related = []; follow = []; placed = [:]
         credit = 0; lastWasFollow = true; lastSeed = ""
         triedLikes = false
         relatedAfter = .distantPast; relatedMisses = 0
         followAfter = .distantPast; followCursor = "0"
-        relatedShown = 0; followShown = 0
+        relatedShown = 0; followShown = 0; counts = [:]
     }
 }
