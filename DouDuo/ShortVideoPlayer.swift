@@ -2332,6 +2332,7 @@ struct PlayerPage: View {
     private var playbackRecordThreshold: Double { min(1, max(0.1, duration * 0.1)) }
 
     private func noteSavedPlayback(completed: Bool) {
+        if completed { DYWatchSignals.shared.finish(id) }
         guard offlineContext != nil, playbackIsActive, !seeking,
               completed ? !savedPlaybackCompleted : !savedPlaybackStarted else { return }
         let source = vlcURL ?? (player?.currentItem?.asset as? AVURLAsset)?.url

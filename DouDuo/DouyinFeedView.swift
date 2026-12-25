@@ -717,9 +717,12 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         throw lastErr
     }
 
-    private var refreshIndex = 1
+    private var refreshIndex = 0
+    private var refreshRequested = false
     /// 换了账号：刷新序号从头计，和网页重新打开首页一样，不拿上个账号的序号去请求
-    func restartFeedPaging() { refreshIndex = 1 }
+    func restartFeedPaging() { refreshIndex = 0; DYWatchSignals.shared.reset() }
+    /// 下一次拉推荐是用户主动刷新，不是接着往下刷
+    func markFeedRefresh() { refreshRequested = true }
     /// 首次安装时间要固定：以前每次请求都用「现在-15分钟」，服务端会当成刚装的新设备，推荐偏冷启动内容
     static let installTime: Int = {
         let k = "douyin_install_time_v1"
@@ -736,9 +739,14 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         let d = try? await call(Self.watchJS, args: [
             "id": a.id, "type": String(a.awemeType ?? 0), "author": a.author.uid ?? "",
             "pre": preID ?? "", "seen": preSeen ? "1" : "0"], attempts: 1)
+        DYWatchReportStatus.shared.note(DYWatchReportStatus.problem(d))
         #if DEBUG
         DYLiveModel.log("DDWATCH \(a.id) \(d.flatMap { String(data: $0, encoding: .utf8) } ?? "fail")")
         #endif
+    }
+    /// 划走时报看到哪儿（秒）。网页版离开每条视频都报一次
+    func reportProgress(_ id: String, duration: Double, at seconds: Double) async {
+        _ = try? await call(Self.progressJS, args: ["id": id, "total": String(Int(duration * 1000)), "at": String(Int(seconds * 1000))], attempts: 1)
     }
     /// 自己的 sec_uid（拉「喜欢」列表要用）
     var selfSecCache: String?
@@ -770,18 +778,34 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     """
 
     func fetchFeed() async throws -> (items: [DYAweme], hasMore: Bool) {
-        if let page = await fetchMobileFeed() { return page }
+        let refresh = refreshRequested
+        refreshRequested = false
+        if let page = await fetchMobileFeed(refresh: refresh) { return page }
         refreshIndex += 1
         #if DEBUG
         // 复现「开 App 时拉推荐失败」：前 N 次直接当网络失败（DOUDUO_FAIL_FEED=N）
-        if let n = ProcessInfo.processInfo.environment["DOUDUO_FAIL_FEED"].flatMap(Int.init), refreshIndex <= n + 1 {
+        if let n = ProcessInfo.processInfo.environment["DOUDUO_FAIL_FEED"].flatMap(Int.init), refreshIndex <= n {
             DYLiveModel.log("DDFEED idx=\(refreshIndex) tab s=-1 signed=false len=0 more=false msg= (DOUDUO_FAIL_FEED)")
             throw DYError.blocked("HTTP -1")
         }
         #endif
+        let signals = DYWatchSignals.shared, d = UserDefaults.standard
+        let prefer = signals.take()
         let args: [String: Any] = ["refresh": String(refreshIndex), "install": String(Self.installTime),
-                                   "pull": refreshIndex <= 2 ? "0" : "2"]
-        let p = try JSONDecoder().decode(DYFeedPage.self, from: try await call(Self.tabFeedJS, args: args))
+                                   "pull": refreshIndex <= 1 || refresh ? "0" : "2", "views": String(signals.views),
+                                   "behavior": prefer.rawData(autoPlay: d.bool(forKey: "douyin_autoplay_v1"), muted: d.bool(forKey: "douyin_muted_v1"),
+                                                              danmaku: d.object(forKey: "douyin_danmaku_v1") as? Bool ?? true)]
+        let p: DYFeedPage
+        do {
+            p = try JSONDecoder().decode(DYFeedPage.self, from: try await call(Self.tabFeedJS, args: args))
+            // 没拉到的，看过什么留着下次再带
+            if p.items.isEmpty { signals.putBack(prefer) }
+        } catch {
+            signals.putBack(prefer)
+            throw error
+        }
+        signals.received(p.items.count)
+        DYLiveModel.log("DDFEEDSIGNAL idx=\(refreshIndex) views=\(signals.views) fsn=\(prefer.fsn.count / 2) like=\(prefer.like.count / 2) half=\(prefer.halfMin.count / 2) min=\(prefer.min.count / 2)")
         DYLiveModel.log("DDFEED idx=\(refreshIndex) \(p.diag ?? "-") more=\(p.hasMore) msg=\(p.msg ?? "-")")
         if let mix = p.mix { DYLiveModel.log("DDFEEDMIX idx=\(refreshIndex) \(mix)") }
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
@@ -790,8 +814,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     /// 设置里选了手机端推荐时先走这里。没选、被拦、全是重复的都返回 nil，由网页版推荐顶上。
-    private func fetchMobileFeed() async -> (items: [DYAweme], hasMore: Bool)? {
-        guard DYRecommendSource.current == .mobile, let text = await DYMobileFeed.fetch() else { return nil }
+    private func fetchMobileFeed(refresh: Bool) async -> (items: [DYAweme], hasMore: Bool)? {
+        guard DYRecommendSource.current == .mobile, let text = await DYMobileFeed.fetch(refresh: refresh) else { return nil }
         guard let out = await DYNativeJS.shared.run(prelude: Self.requestJS, body: Self.mobileFeedJS, args: ["text": text], name: "mobile/feed"),
               let page = try? JSONDecoder().decode(DYFeedPage.self, from: Data(out.utf8)), !page.items.isEmpty else {
             DYMobileFeed.fail(.refused("空"))
@@ -1522,7 +1546,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
 
     private static let tabFeedRequestJS = #"""
     const P = Object.assign({}, base, { count: '10', refresh_index: refresh, video_type_select: '1',
-      aweme_pc_rec_raw_data: JSON.stringify({ is_client: false, ff_danmaku_status: 0, danmaku_switch_status: 0 }),
+      filterGids: '', share_aweme_id: '', live_insert_type: '', aweme_pc_rec_raw_data: behavior, view_count: views,
       globalwid: '', pull_type: pull, min_window: '0', free_right: '0', ug_source: '', creative_id: '' });
     const r = await req('GET', '/aweme/v1/web/tab/feed/?' + new URLSearchParams(P).toString());
     const d = parse(r.t);
@@ -1589,6 +1613,12 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       ' | keys=' + Object.keys(mix.keys).sort().join(',') + (mix.liveSample ? ' | LIVESAMPLE ' + mix.liveSample : '') + (mix.anchorSample ? ' | ANCHOR' + mix.anchorSample : '');
     return JSON.stringify({ status: r.s, items, hasMore: !!d.has_more, msg: d.status_msg || null, mix: mixLine,
       diag: 'tab s=' + r.s + ' code=' + d.status_code + ' signed=' + /a_bogus=/.test(r.u || '') + ' raw=' + raw.length + ' kept=' + items.length + ' tall=' + tall + ' follow=' + fol });
+    """#
+
+    private static let progressJS = #"""
+    const r = await req('POST', '/aweme/v1/web/play/progress/?' + q({}),
+      new URLSearchParams({ item_id: id, item_duration: total, item_progress: at }).toString());
+    return JSON.stringify({ status: r.s });
     """#
 
     private static let watchJS = #"""
@@ -2100,7 +2130,8 @@ final class DYFeedModel: ObservableObject {
         // 列表是空的（冷启动 / 下拉刷新）：先拿到能播的第一条就返回让它起播，剩下的由划动时的补拉接上；
         // 否则要凑满 6 条、竖横比例还要对上，接口连着几页没竖屏时要白等好几页（每页约 2 秒）
         let firstScreen = items.isEmpty
-        let enough = firstScreen ? 1 : want
+        // 平时凑够 3 条就停，不为了凑满再多拉一页：越晚拉，越能用上刚看完、刚点赞的
+        let enough = firstScreen ? 1 : 3
         var added = fill(want)
         do {
             var pages = 0

@@ -44,11 +44,12 @@ enum DYMobileFeed {
     nonisolated static let hotPool = "hottest_id"
 
     enum Problem: Equatable {
-        case noLogin, notRecognized, hotPool, refused(String), network, repeats
+        case noLogin, notRecognized, unconfirmed, hotPool, refused(String), network, repeats
         var text: String {
             switch self {
             case .noLogin: "登录抖音后才能用，正在用网页版"
             case .notRecognized: "手机端没认出这个账号，正在用网页版"
+            case .unconfirmed: "没能确认手机端认出账号，正在用网页版"
             case .hotPool: "手机端只给热门内容，正在用网页版"
             case .refused(let why): "手机端没给内容（\(why)），正在用网页版"
             case .network: "连不上手机端，正在用网页版"
@@ -59,6 +60,7 @@ enum DYMobileFeed {
         var strikes: Int {
             switch self {
             case .network, .repeats: 3
+            case .unconfirmed: 2
             default: 1
             }
         }
@@ -94,6 +96,18 @@ enum DYMobileFeed {
         ("os_version", "14"), ("os_api", "34"), ("device_type", "Pixel 8"), ("device_brand", "google"), ("language", "zh"),
         ("resolution", "1080*2400"), ("dpi", "420"), ("ac", "wifi"), ("app_type", "normal"), ("ssmix", "a")]
 
+    /// 这台手机固定用一个编号。以前不带，手机端就不知道给过你什么，翻来覆去推同一批热门：
+    /// 实测不带编号 8 页 47 条里只有 21 条不同，带上以后 48 条全不同。
+    /// 有抖音网页版发的编号（webid）就用它，没有再自己定一个；定了就不再变。
+    nonisolated static let deviceKey = "douyin_mobile_device_v1"
+    nonisolated static func deviceID(webid: String?, _ d: UserDefaults = .standard) -> String {
+        func valid(_ s: String?) -> String? { s.flatMap { (15...20).contains($0.count) && $0.allSatisfy { ("0"..."9").contains($0) } ? $0 : nil } }
+        if let saved = valid(d.string(forKey: deviceKey)) { return saved }
+        let id = valid(webid) ?? String(Int64.random(in: 7_200_000_000_000_000_000...7_599_999_999_999_999_999))
+        d.set(id, forKey: deviceKey)
+        return id
+    }
+
     nonisolated static func request(_ path: String, _ extra: [(String, String)] = [], cookie: String) -> URLRequest {
         var parts = URLComponents()
         parts.scheme = "https"
@@ -110,10 +124,10 @@ enum DYMobileFeed {
         return r
     }
 
-    /// pull：0 刚打开，2 接着往下刷
-    nonisolated static func feedRequest(cookie: String, first: Bool) -> URLRequest {
+    /// pull：0 刚打开，1 用户主动刷新，2 接着往下刷
+    nonisolated static func feedRequest(cookie: String, device: String, first: Bool, refresh: Bool = false) -> URLRequest {
         request("/aweme/v1/feed/", [("type", "0"), ("count", "6"), ("max_cursor", "0"), ("min_cursor", "0"),
-                                    ("pull_type", first ? "0" : "2"), ("is_cold_start", first ? "1" : "0")], cookie: cookie)
+                                    ("pull_type", first ? "0" : refresh ? "1" : "2"), ("is_cold_start", first ? "1" : "0"), ("device_id", device)], cookie: cookie)
     }
 
     nonisolated static func accountCookie(_ all: [String: String]) -> String {
@@ -128,16 +142,32 @@ enum DYMobileFeed {
         return code == 0 && root["user"] is [String: Any] ? true : nil
     }
 
-    private static func checkAccount(_ cookie: String) async -> Bool? {
-        guard let (data, response) = try? await session.data(for: request("/aweme/v1/user/profile/self/", cookie: cookie)),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return recognizes(data)
+    /// 登录状态接口的回答，「我的资料」看不出来时用它
+    nonisolated static func recognizesSession(_ data: Data) -> Bool? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let info = root["data"] as? [String: Any] else { return nil }
+        if let id = info["user_id"] as? NSNumber, id.int64Value > 0 { return true }
+        return info["error_code"] as? Int == 13 ? false : nil
     }
 
-    /// 一个登录只查一次
-    private static func accountState(_ cookie: String) async -> Bool? {
+    /// 推荐内容里标着「你点过赞 / 你关注了」，说明就是按你的账号给的
+    nonisolated static func knowsAccount(_ page: Data) -> Bool {
+        [#""user_digged":1"#, #""follow_status":1"#, #""follow_status":2"#].contains { page.range(of: Data($0.utf8)) != nil }
+    }
+
+    private static func checkAccount(_ cookie: String, _ device: String) async -> Bool? {
+        for (path, read) in [("/aweme/v1/user/profile/self/", recognizes), ("/passport/account/info/v2/", recognizesSession)] {
+            guard let (data, response) = try? await session.data(for: request(path, [("device_id", device)], cookie: cookie)),
+                  (response as? HTTPURLResponse)?.statusCode == 200, let known = read(data) else { continue }
+            return known
+        }
+        return nil
+    }
+
+    /// 一个登录只查一次；没查出来的下次再查
+    private static func accountState(_ cookie: String, _ device: String) async -> Bool? {
         if checked { return recognized }
-        return await checkAccount(cookie)
+        return await checkAccount(cookie, device)
     }
 
     /// 换了登录就把旧账号的停用和检查结果丢掉
@@ -152,19 +182,21 @@ enum DYMobileFeed {
     }
 
     /// 拿到就返回响应原文；停用期、断网、被拦都是 nil
-    static func fetch() async -> String? {
-        let cookie = accountCookie(await DYNativeCookies.load().map)
+    static func fetch(refresh: Bool = false) async -> String? {
+        let all = await DYNativeCookies.load().map
+        let cookie = accountCookie(all), device = deviceID(webid: all["webid"])
         adopt(cookie)
         guard !cookie.isEmpty else { DYMobileFeedStatus.shared.text = Problem.noLogin.text; return nil }
         guard !paused else { return nil }
         // 认账号和拉推荐同时发，不多等一趟
-        async let known = accountState(cookie)
+        async let known = accountState(cookie, device)
         do {
-            let (data, response) = try await session.data(for: feedRequest(cookie: cookie, first: pages == 0))
-            let state = await known
+            let (data, response) = try await session.data(for: feedRequest(cookie: cookie, device: device, first: pages == 0, refresh: refresh))
+            var state = await known
             guard cookie == account else { return nil }
+            if state == nil, knowsAccount(data) { state = true }
             recognized = state
-            checked = true
+            checked = state != nil
             if state == false { fail(.notRecognized); return nil }
             let http = response as? HTTPURLResponse
             guard http?.statusCode == 200, (1_000...maximumBytes).contains(data.count) else {
@@ -172,6 +204,8 @@ enum DYMobileFeed {
                 return nil
             }
             guard http?.value(forHTTPHeaderField: "Provider") != hotPool else { fail(.hotPool); return nil }
+            // 没认出账号时给的是谁都一样的大众内容，不如用网页版的
+            guard state == true else { fail(.unconfirmed); return nil }
             pages += 1
             return String(decoding: data, as: UTF8.self)
         } catch {
@@ -192,7 +226,7 @@ enum DYMobileFeed {
     static func succeed(_ note: String) {
         DYLiveModel.log("DDMOBILEFEED ok known=\(recognized.map(String.init) ?? "-") \(note)")
         failures = 0
-        DYMobileFeedStatus.shared.text = recognized == true ? "正在用手机端推荐，已认出你的账号" : "正在用手机端推荐，没能确认是否认出账号"
+        DYMobileFeedStatus.shared.text = "正在用手机端推荐，已认出你的账号"
     }
 
     static func fail(_ problem: Problem) {
@@ -211,14 +245,15 @@ enum DYMobileFeed {
         recognized = nil
         checked = false
         pages = 0
-        let cookie = accountCookie(await DYNativeCookies.load().map)
+        let all = await DYNativeCookies.load().map
+        let cookie = accountCookie(all)
         adopt(cookie)
         guard !cookie.isEmpty else { DYMobileFeedStatus.shared.text = Problem.noLogin.text; return }
         DYMobileFeedStatus.shared.text = "正在检查账号…"
-        let known = await checkAccount(cookie)
+        let known = await checkAccount(cookie, deviceID(webid: all["webid"]))
         guard cookie == account else { return }
         recognized = known
-        checked = true
+        checked = known != nil
         switch known {
         case true?: DYMobileFeedStatus.shared.text = "已认出你的账号，回首页就是手机端推荐"
         case false?: fail(.notRecognized)
@@ -248,7 +283,9 @@ struct DYRecommendSourceRow: View {
     }
     private var subtitle: String {
         let status = DYMobileFeedStatus.shared.text
-        return source == .web || status.isEmpty ? source.detail : status
+        let main = source == .web || status.isEmpty ? source.detail : status
+        let report = DYWatchReportStatus.shared.text
+        return report.isEmpty ? main : main + "\n" + report
     }
 
     var body: some View {
@@ -266,7 +303,7 @@ struct DYRecommendSourceRow: View {
                 Task { await DYMobileFeed.check() }
             }
         } message: {
-            Text("会把本机的抖音登录信息发给抖音手机端服务器（\(DYMobileFeed.host)）。请求不带官方 App 的签名，抖音可能要求验证或重新登录。")
+            Text("会把本机的抖音登录信息和一个固定的设备编号发给抖音手机端服务器（\(DYMobileFeed.host)）。请求不带官方 App 的签名，抖音可能要求验证或重新登录。")
         }
     }
 }

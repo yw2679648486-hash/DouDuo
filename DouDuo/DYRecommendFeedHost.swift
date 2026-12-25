@@ -391,8 +391,9 @@ extension DYRecommendFeedHost {
             await DYVideoCache.shared.markWatched(curID)
             await DYVideoCache.shared.focus(current: currentItem, ahead: ahead)
         }
-        // 后面不足「缓存条数」就继续拉推荐（至少保证 6 条，节流 4 秒一次）
-        let want = max(6, min(DYVideoCache.limit, 60))
+        // 后面不足 6 条就继续拉推荐（节流 4 秒一次）。别提前拉太多：推荐是按请求那一刻的喜好给的，
+        // 以前总备着 10～20 条，刚点的赞、刚看完的要十几条以后才起作用（网页版只提前 3 条左右）
+        let want = 6
         // 正在拉的时候不重复发起，也不占用节流窗口（否则这一批拉完后要白等 4 秒才接着拉）
         // 后面只剩 3 条以内时节流缩到 1.5 秒：「不再推荐看过的」会筛掉近一半新推的，快划时 4 秒节流跟不上，
         // 新条到了才开始预热，划到时只缓冲了 1 秒多
@@ -582,6 +583,7 @@ extension DYRecommendFeedHost {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false; feed.endRefreshingToast(); focusCurrent() }
+        bridge.markFeedRefresh()
         guard let replacement = try? await feed.prepareRefresh(bridge), !feed.offlinePlayback else { return }
         guard !replacement.items.isEmpty else {
             showToast(replacement.error ?? "暂时没有新的推荐，已保留当前视频")
@@ -631,16 +633,16 @@ extension DYRecommendFeedHost {
         }
     }
 
-    /// 换条时：上一条看完没有（≥95%，网页版同口径）+ 新一条起播 1.5 秒后上报
+    /// 换条时：上一条看到哪儿、看完没有（网页版同口径）+ 新一条起播 1.5 秒后上报
     func reportWatch(old: String?, new: String?) {
         if feed.finishedOfflineID == old { feed.finishedOfflineID = nil }
         if feed.onlineContinuationID == old { feed.onlineContinuationID = nil }
-        guard !feed.offlinePlayback, let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
+        guard !feed.offlinePlayback else { return }
+        let seen = bridge.leftVideo(old.flatMap { id in feed.items.first { $0.id == id } })
+        guard let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
         // 只要划到就算看过：之后推荐再推这条直接跳过
         DYSeenHistory.shared.mark(new)
-        var seen = false
-        if let old, let prev = feed.items.first(where: { $0.id == old }), prev.duration > 0,
-           DDNowPlaying.id == old { seen = DDNowPlaying.time / prev.duration >= 0.95 }
+        DYWatchSignals.shared.enter(new, author: item.author.uid)
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !feed.offlinePlayback, currentID == new else { return }

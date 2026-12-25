@@ -137,8 +137,11 @@ class LiteUI(unittest.TestCase):
         src = read("DYMobileFeed.swift")
         self.assertIn("?? .web", src, "默认网页版")
         self.assertEqual(re.findall(r"case (web|mobile\b.*)", src[:src.index("static let key")]), ["web", 'mobile = "mobileAccount"'], "没有不带账号的选项")
-        fetch = FEED[FEED.index("func fetchFeed()"):][:300]
-        self.assertLess(fetch.index("fetchMobileFeed()"), fetch.index("refreshIndex += 1"), "手机端拿不到就接着走网页版")
+        fetch = FEED[FEED.index("func fetchFeed()"):][:420]
+        self.assertLess(fetch.index("fetchMobileFeed(refresh: refresh)"), fetch.index("refreshIndex += 1"), "手机端拿不到就接着走网页版")
+        # 没确认认出账号就不用：那时给的是谁都一样的大众内容
+        self.assertLess(src.index("guard state == true else { fail(.unconfirmed); return nil }"), src.index("return String(decoding: data, as: UTF8.self)"))
+        self.assertIn("checked = state != nil", src)
         # 登录信息：没登录不请求、只带白名单里的几项、不跟跳转、不进日志、开启前先问
         self.assertIn("guard !cookie.isEmpty else { DYMobileFeedStatus.shared.text = Problem.noLogin.text; return nil }", src)
         self.assertIn("completionHandler(nil)", src)
@@ -152,18 +155,32 @@ class LiteUI(unittest.TestCase):
         part = src[src.index("    nonisolated static let device:"):src.index("    private static func checkAccount")].replace("nonisolated ", "")
         head = src[src.index("    nonisolated static let host"):src.index("    enum Problem")].replace("nonisolated ", "")
         run_swift("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\nenum M {\n" + head + part + "}\n" + r"""
-let r = M.feedRequest(cookie: "sessionid=a", first: true)
+let box = UserDefaults.standard; box.removeObject(forKey: M.deviceKey)
+precondition(M.deviceID(webid: "7123456789012345678", box) == "7123456789012345678", "有网页版编号就用它")
+precondition(M.deviceID(webid: "7999999999999999999", box) == "7123456789012345678", "定了不再变")
+box.removeObject(forKey: M.deviceKey)
+let made = M.deviceID(webid: "abc", box)
+precondition(made.count == 19 && M.deviceID(webid: nil, box) == made, "没有就自己定一个并记住")
+box.removeObject(forKey: M.deviceKey)
+let r = M.feedRequest(cookie: "sessionid=a", device: made, first: true)
 let q = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)!.queryItems!
 func v(_ n: String) -> String? { q.first { $0.name == n }?.value }
 precondition(r.url!.absoluteString.hasPrefix("https://" + M.host + "/aweme/v1/feed/?"))
 precondition(v("device_platform") == "android" && v("ac") == "wifi" && v("device_type") != nil && v("resolution") != nil)
 precondition(r.value(forHTTPHeaderField: "User-Agent")!.hasPrefix("com.ss.android.ugc.aweme/" + v("version_code")!))
-precondition(Set(q.map(\.name)).count == q.count && v("pull_type") == "0")
+precondition(Set(q.map(\.name)).count == q.count && v("pull_type") == "0" && v("device_id") == made)
+func pull(_ refresh: Bool) -> Bool { M.feedRequest(cookie: "", device: "1", first: false, refresh: refresh).url!.absoluteString.contains(refresh ? "pull_type=1&" : "pull_type=2&") }
+precondition(pull(true) && pull(false), "主动刷新 1，接着刷 2")
 precondition(r.value(forHTTPHeaderField: "Cookie") == "sessionid=a")
 precondition(M.accountCookie(["sessionid": "x", "msToken": "secret", "sid_tt": "", "uid_tt": "u"]) == "sessionid=x; uid_tt=u")
 func b(_ s: String) -> Bool? { M.recognizes(Data(s.utf8)) }
 precondition(b("{\"status_code\":8,\"user\":null}") == false)
 precondition(b("{\"status_code\":0,\"user\":{\"uid\":\"1\"}}") == true)
+func s(_ t: String) -> Bool? { M.recognizesSession(Data(t.utf8)) }
+precondition(s("{\"data\":{\"user_id\":12345678901},\"message\":\"success\"}") == true)
+precondition(s("{\"data\":{\"error_code\":13,\"user_id\":0},\"message\":\"error\"}") == false)
+precondition(s("{\"data\":{\"error_code\":7}}") == nil && s("") == nil)
+precondition(M.knowsAccount(Data("{\"user_digged\":1}".utf8)) && !M.knowsAccount(Data("{\"user_digged\":0,\"follow_status\":0}".utf8)))
 precondition(b("{\"status_code\":0,\"user\":null}") == nil && b("") == nil && b("<html>") == nil && b("{\"status_code\":2154}") == nil)
 print("ok")
 """)

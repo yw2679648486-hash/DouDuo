@@ -888,6 +888,7 @@ extension DouyinBridge {
 
     static func note(_ id: String, _ time: Double, owner: UUID) {
         self.id = id; self.time = time; self.owner = owner
+        DYWatchSignals.shared.tick(id, time)
     }
 
     /// whilePlaying = 当前页还在前台就被拆掉（视图重建）；滑走只清空，不算可接手
@@ -1976,6 +1977,7 @@ final class DYLikeSyncCenter: ObservableObject {
     var hasPendingAdds: Bool { !state.activePendingAdds().isEmpty }
 
     func record(id: String, item: DYAweme?, liked: Bool) {
+        if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }
         state.record(id: id, item: item, liked: liked)
         lastChange = DYLikeChange(id: id, liked: liked)
         DYLiveModel.log("DDLIKESYNC record id=\(id) liked=\(liked) pendingAdds=\(state.activePendingAdds().count)")
