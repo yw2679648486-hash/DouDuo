@@ -39,7 +39,7 @@ check("头像经 authorLink 包裹", "authorLink(c) {\n                CachedAsy
 check("昵称经 authorLink 包裹", "authorLink(c) { Text(c.name)" in row)
 
 check("没有新增开关（不引入新的 AppStorage 键）",
-      not re.search(r"@AppStorage\([^)]*(comment|avatar|author)[^)]*\)", src, re.I))
+      not re.search(r"@AppStorage\((?!DYCommentTone\.key)[^)]*(comment|avatar|author)[^)]*\)", src, re.I))
 
 # 列表播放器（我的作品、作者作品、搜索、历史、消息里打开的视频）也要接上，否则点头像没反应
 ext = (root / "DouDuo" / "DouyinExtras.swift").read_text(encoding="utf-8")

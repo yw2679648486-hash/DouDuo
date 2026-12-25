@@ -19,6 +19,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
     @AppStorage(DDFrameRateCap.key) private var cap60 = false
     @AppStorage(DYLetterboxFill.key) private var letterboxStyle = DYLetterboxFill.defaultStyle
+    @AppStorage(DYCommentTone.key) private var commentTone = DYCommentTone.defaultTone
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
@@ -133,6 +134,14 @@ struct DYSettingsScreen: View {
                         }
                         .labelsHidden()
                         .accessibilityIdentifier("settings.letterbox")
+                    }
+                    DDSettingRow(icon: "bubble.left.fill", tint: DDSettingTint.orange, title: "评论区背景",
+                                 subtitle: "文字深浅会跟着底色自动变") {
+                        Picker("评论区背景", selection: $commentTone) {
+                            ForEach(DYCommentTone.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.commentTone")
                     }
                     DDSettingRow(icon: "leaf.fill", tint: DDSettingTint.orange, title: "省电帧率",
                                  subtitle: "划视频的收尾动画最多 60 帧，省电少发热；手指拖动时不受影响") {

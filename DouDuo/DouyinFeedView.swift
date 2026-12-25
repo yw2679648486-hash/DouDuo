@@ -1803,7 +1803,7 @@ final class DYPreloader {
         }
         if let c = a.cover.flatMap(URL.init(string:)) {
             // 封面类黑边填充：预热时顺手把封面色 / 模糊图算好缓存，页面出现时同步取到
-            let art = DYLetterboxFill.style.usesCover
+            let art = DYLetterboxFill.style.usesCover || DYCommentTone.current.usesCover
             Task { if art { _ = await DYCoverArt.load(c) } else { _ = await ImageCache.shared.load(c) } }
         }
     }
@@ -5899,7 +5899,10 @@ private struct DYHorizontalCommentCloseButton: UIViewRepresentable {
 
 struct DYCommentPanel: View {
     @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorScheme) private var appScheme
+    @AppStorage(DYCommentTone.key) private var tone = DYCommentTone.defaultTone
+    /// 评论区里的文字和图标按这个深浅来（选了固定底色时不看 App 外观）
+    private var scheme: ColorScheme { tone.scheme ?? appScheme }
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.dyCommentTrailingCleared) private var trailingCleared
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
@@ -6035,7 +6038,7 @@ struct DYCommentPanel: View {
                 if horizontalStatus && !showsCaption {
                     HStack(spacing: 4) {
                         if let onClose {
-                            DYHorizontalCommentCloseButton(tint: UIColor(Color.themeTextPrimary), onClose: onClose)
+                            DYHorizontalCommentCloseButton(tint: scheme == .dark ? .white : .black, onClose: onClose)
                                 .frame(width: 44, height: 44)
                         }
                         HStack(spacing: 0) {
@@ -6071,6 +6074,7 @@ struct DYCommentPanel: View {
         Group {
             if usesClassicComments { classicBody } else { upstreamBody }
         }
+        .environment(\.colorScheme, scheme)
         .accessibilityValue(usesClassicComments ? "经典评论" : "上游评论")
         .dyReloginSheet(isPresented: $showRelogin, bridge: bridge) { ok in
             sendErr = ok ? "已核验账号资料；评论权限未确认，草稿已保留，请勿连续重发" : "未完成账号核验；原登录和草稿未自动清理"
@@ -6139,17 +6143,23 @@ struct DYCommentPanel: View {
         .accessibilityIdentifier("douyin.comments.panel")
         .padding(.trailing, fillsPane ? trailingInset : 0)
         .background {
-            if fillsPane { Color.ddBackground } else { GlassBackground() }
+            if tone != .glass { backdrop } else if fillsPane { Color.ddBackground } else { GlassBackground() }
         }
         .modifier(DYRailReservedNudge(disabled: fillsPane))
         .onDisappear { saveCommentPosition() }
         .onReceive(bridge.$signReady) { ok in signDone(ok) }
     }
 
+    private var backdrop: some View {
+        DYCommentBackdrop(tone: tone, cover: aweme.cover.flatMap(URL.init(string:)))
+            .ignoresSafeArea(.container)
+    }
+
     private var classicBody: some View {
         panelContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fillsPane ? Color(uiColor: .secondarySystemBackground) : .clear)
+            .background { if tone != .glass { backdrop } }
+            .background(fillsPane && tone == .glass ? Color(uiColor: .secondarySystemBackground) : .clear)
             .clipped()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("douyin.comments.panel")
@@ -6234,7 +6244,7 @@ struct DYCommentPanel: View {
                 inputBar
             }
             .fixedSize(horizontal: false, vertical: true)
-            .background(fillsPane ? Color.ddBackground : .clear)
+            .background(fillsPane && tone == .glass ? Color.ddBackground : .clear)
         }
     }
 
@@ -6717,7 +6727,7 @@ struct DYCommentPanel: View {
                 }
             }
             .accessibilityIdentifier(highlight == c.id ? "douyin.comment.focused" : "douyin.comment.row")
-            .contextMenu {
+            .dyCommentMenu(tone: tone, appScheme: appScheme) {
                 Button(translated[c.id] == nil ? "翻译" : "查看原文", systemImage: "character.bubble") {
                     if translated[c.id] != nil { translated[c.id] = nil } else { Task { await translate(c) } }
                 }
@@ -6730,7 +6740,7 @@ struct DYCommentPanel: View {
                     }
                     .accessibilityIdentifier("douyin.comment.delete")
                 }
-            }
+            } preview: { rowBody(c) }
     }
 
     /// 评论翻译（comment/translate）：结果只放在内存里，关掉评论区就没了

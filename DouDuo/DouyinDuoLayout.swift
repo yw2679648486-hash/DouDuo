@@ -610,6 +610,7 @@ struct DYInlineCommentOverlay: ViewModifier {
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(DYCommentTone.key) private var tone = DYCommentTone.defaultTone
 
     func body(content: Content) -> some View {
         content
@@ -625,7 +626,7 @@ struct DYInlineCommentOverlay: ViewModifier {
                             .onTapGesture(perform: onClose)
                             .accessibilityHidden(true)
                         DYEdgePanelSurface(width: placement.panelWidth, height: placement.panelHeight,
-                                           onClose: onClose) {
+                                           onClose: onClose, glass: tone == .glass) {
                             DYCommentPanel(bridge: bridge, aweme: aweme, onClose: onClose, focus: focus)
                                 .id(aweme.id)
                         }
@@ -700,6 +701,7 @@ private struct DYEdgeBottomPanel<Panel: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var contentHeight: CGFloat?
     @State private var keyboardUp = false
+    @AppStorage(DYCommentTone.key) private var commentTone = DYCommentTone.defaultTone
     let kind: DYBottomSheetKind
     @ViewBuilder var panel: () -> Panel
 
@@ -718,7 +720,8 @@ private struct DYEdgeBottomPanel<Panel: View>: View {
                     .contentShape(Rectangle())
                     .onTapGesture { dismiss() }
                     .accessibilityHidden(true)
-                DYEdgePanelSurface(width: panelWidth, height: panelHeight, onClose: { dismiss() }) {
+                DYEdgePanelSurface(width: panelWidth, height: panelHeight, onClose: { dismiss() },
+                                   glass: kind != .comments || commentTone == .glass) {
                     panel()
                         .onPreferenceChange(DYBottomPanelContentHeightKey.self) { height in
                             if height > 0 { contentHeight = height }
@@ -740,6 +743,8 @@ private struct DYEdgePanelSurface<Panel: View>: View {
     let width: CGFloat
     let height: CGFloat
     let onClose: () -> Void
+    /// 评论区选了别的底色时面板自己铺满，这里不再叠玻璃
+    var glass = true
     @ViewBuilder var panel: () -> Panel
 
     var body: some View {
@@ -758,7 +763,7 @@ private struct DYEdgePanelSurface<Panel: View>: View {
                 }))
         }
         .frame(width: width, height: height, alignment: .top)
-        .dyPanelGlass(in: shape)
+        .dyPanelGlass(in: shape, on: glass)
         .clipShape(shape)
         .offset(y: dragOffset)
         .accessibilityElement(children: .contain)
@@ -999,9 +1004,9 @@ extension View {
         if #available(iOS 27.1, *) { self.toolbarVerticalBehavior(.disabled) }
         else { self }
     }
-    @ViewBuilder func dyPanelGlass<S: Shape>(in shape: S) -> some View {
-        if #available(iOS 26.0, *) { self.glassEffect(.regular, in: shape) }
-        else { self.background(.ultraThinMaterial, in: shape) }
+    @ViewBuilder func dyPanelGlass<S: Shape>(in shape: S, on: Bool = true) -> some View {
+        if #available(iOS 26.0, *) { self.glassEffect(on ? .regular : .identity, in: shape) }
+        else { self.background(on ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: shape) }
     }
 }
 
