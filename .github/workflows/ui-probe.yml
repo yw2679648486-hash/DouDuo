@@ -1,0 +1,38 @@
+name: UI probe
+on:
+  push:
+    branches: [ui-probe]
+permissions:
+  contents: read
+jobs:
+  shot:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 编译并截图
+        run: |
+          set -eux
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          ARCH=$(uname -m)
+          mkdir -p out P.app
+          xcrun -sdk iphonesimulator swiftc -parse-as-library -O -target "$ARCH-apple-ios26.0-simulator" probe/*.swift -o P.app/P
+          /usr/libexec/PlistBuddy -c 'Add CFBundleIdentifier string t.probe' -c 'Add CFBundleExecutable string P' -c 'Add CFBundleName string P' -c 'Add UILaunchScreen dict' -c 'Add CFBundleVersion string 1' -c 'Add CFBundleShortVersionString string 1' -c 'Add MinimumOSVersion string 26.0' -c 'Add UIDeviceFamily array' -c 'Add UIDeviceFamily: integer 1' P.app/Info.plist
+          codesign -s - -f P.app
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x['identifier'] for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and 'iOS' in x['name']];print(r[-1])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;d=[x['identifier'] for x in json.load(sys.stdin)['devicetypes'] if 'iPhone' in x['name'] and 'Plus' in x['name']];print(d[-1])")
+          U=$(xcrun simctl create probe "$DT" "$RT")
+          xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
+          xcrun simctl install "$U" P.app
+          xcrun simctl launch "$U" t.probe
+          sleep 12
+          xcrun simctl io "$U" screenshot out/glass.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: out
