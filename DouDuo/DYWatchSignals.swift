@@ -71,6 +71,9 @@ final class DYWatchSignals {
         Prefer.add(id, watches[id]!.author, to: &prefer.fsn)
     }
 
+    /// 这条到现在看了多久
+    func played(_ id: String) -> Double { watches[id]?.played ?? 0 }
+
     func like(_ id: String, author: String?) { Prefer.add(id, author ?? "", to: &prefer.like) }
 
     /// 划走了：看满 30 秒 / 1 分钟的记下来。没播过的返回 nil

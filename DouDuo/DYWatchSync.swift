@@ -44,10 +44,10 @@ final class DYWatchReporter {
 
 extension DouyinBridge {
     /// 从一条视频离开：返回这条算不算看完（≥95%，或者放到过结尾）
-    func leftVideo(_ item: DYAweme?) -> Bool {
+    func leftVideo(_ item: DYAweme?, feed: Bool = false) -> Bool {
         guard let item, item.live == nil, let left = DYWatchSignals.shared.leave(item.id) else { return false }
         let done = left.finished || (item.duration > 0 && left.position / item.duration >= 0.95)
-        DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished)
+        DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, feed: feed)
         if done { DYShortMix.shared.interest(item, strong: false) }
         return done
     }

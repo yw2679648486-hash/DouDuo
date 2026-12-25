@@ -168,6 +168,12 @@ final class DYShortMix {
 
     // MARK: 给本地推荐当候选（用本地推荐时不走上面的穿插）
 
+    /// 网页推荐里这条是哪来的（统计用）
+    func origin(_ id: String) -> String {
+        guard let seed = placed[id] else { return "web" }
+        return seed.isEmpty ? "follow" : "related"
+    }
+
     func drainRelated(_ n: Int) -> [(DYAweme, String)] {
         let out = related.prefix(max(0, n)).map { ($0.item, $0.seed) }
         related.removeFirst(out.count)

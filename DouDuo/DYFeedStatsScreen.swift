@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// 设置 → 推荐效果统计：两种推荐比一比，本地推荐里哪种来源好，猜得准不准；可以导出来用于调整打分。
+struct DYFeedStatsScreen: View {
+    @State private var rows: [DYFeedRow] = []
+    @State private var loaded = false
+    @State private var weekOnly = true
+    @State private var exported: URL?
+    @State private var asking = false
+
+    var body: some View {
+        let list = weekOnly ? rows.filter { Double($0.t) / 1000 > Date().timeIntervalSince1970 - 7 * 86400 } : rows
+        let web = list.filter { $0.e == "web" }, local = list.filter { $0.e == "local" }
+        List {
+            Section {
+                Picker("时间", selection: $weekOnly) {
+                    Text("最近 7 天").tag(true)
+                    Text("全部").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("stats.range")
+            }
+            if list.isEmpty {
+                Section { Text(loaded ? "还没有记录，刷一会儿推荐再来看。" : "正在读取…").foregroundStyle(.secondary) }
+            } else {
+                Section {
+                    table([("抖音网页", web), ("本地推荐", local)])
+                } header: { Text("两种推荐比一比") } footer: {
+                    Text("想比较的话，在「推荐来源」里两种各刷 100 条以上。开着自动连播时「看完」会偏高。")
+                }
+                Section {
+                    LabeledContent("抖音网页", value: hit(web))
+                    LabeledContent("本地推荐", value: hit(local))
+                } header: { Text("喜好猜得准不准") } footer: {
+                    Text("一条你喜欢的和一条不喜欢的放一起，喜欢的那条打分更高的机会。50% 等于瞎猜，越高越准。")
+                }
+                if !local.isEmpty {
+                    Section("本地推荐从哪来") {
+                        table([("网页推荐", local.filter { $0.k == nil && $0.o == "web" }),
+                               ("相关视频", local.filter { $0.k == nil && $0.o == "related" }),
+                               ("关注的人", local.filter { $0.k == nil && $0.o == "follow" }),
+                               ("喜欢的作者", local.filter { $0.k == nil && $0.o == "creator" }),
+                               ("没看过的类型", local.filter { $0.k == "explore" }),
+                               ("划走过再试", local.filter { $0.k == "retry" })])
+                    }
+                }
+                Section("按视频长短") {
+                    table([("30 秒内", list.filter { $0.d <= 30 }),
+                           ("30～90 秒", list.filter { $0.d > 30 && $0.d <= 90 }),
+                           ("1 分半～3 分", list.filter { $0.d > 90 && $0.d <= 180 }),
+                           ("3 分钟以上", list.filter { $0.d > 180 })])
+                }
+            }
+            if !rows.isEmpty {
+                Section {
+                    if let exported {
+                        ShareLink(item: exported) { Label("导出统计", systemImage: "square.and.arrow.up") }
+                            .accessibilityIdentifier("stats.export")
+                    }
+                    Button("清空统计", role: .destructive) { asking = true }
+                        .accessibilityIdentifier("stats.clear")
+                } footer: {
+                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短和你看了多久、点没点赞，没有标题、作者名和账号。")
+                }
+            }
+        }
+        .navigationTitle("推荐效果统计")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await reload() }
+        .confirmationDialog("清空这个账号在本机的推荐统计？", isPresented: $asking, titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                DYLocalFeed.shared.clearStats()
+                rows = []
+                exported = nil
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("「我的喜好」不受影响。") }
+    }
+
+    private func reload() async {
+        rows = await DYLocalFeed.shared.statRows()
+        loaded = true
+        exported = await DYLocalFeed.shared.exportStats()
+    }
+
+    private func hit(_ rows: [DYFeedRow]) -> String {
+        DYFeedSummary.hitRate(rows).map { "\(Int(($0 * 100).rounded()))%" } ?? "记录还太少"
+    }
+
+    private func table(_ groups: [(name: String, rows: [DYFeedRow])]) -> some View {
+        Grid(alignment: .trailing, horizontalSpacing: 6, verticalSpacing: 10) {
+            GridRow {
+                Text("").gridColumnAlignment(.leading)
+                ForEach(["条数", "看完", "秒划走", "平均看", "赞藏"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .trailing) }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            ForEach(groups, id: \.name) { g in
+                let s = DYFeedSummary(g.rows)
+                GridRow {
+                    Text(g.name).fixedSize()
+                    Text("\(s.count)")
+                    Text(percent(s.finished, s))
+                    Text(percent(s.skipped, s))
+                    Text(s.count == 0 ? "-" : "\(Int(s.seconds.rounded()))秒")
+                    Text(percent(s.loved, s))
+                }
+                .font(.footnote.monospacedDigit())
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    private func percent(_ v: Double, _ s: DYFeedSummary) -> String { s.count == 0 ? "-" : "\(Int((v * 100).rounded()))%" }
+}

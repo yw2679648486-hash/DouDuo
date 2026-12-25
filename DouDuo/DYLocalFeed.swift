@@ -25,7 +25,7 @@ final class DYLocalFeed: DYFeedPlanner {
     static let shared = DYLocalFeed()
 
     enum Origin: String { case web, related, follow, creator }
-    private struct Meta { var origin: Origin; var seed = ""; var order = 0; var at: Date }
+    private struct Meta { var origin: Origin; var seed = ""; var order = 0; var at: Date; var placed = false }
 
     /// 候选最多留多少条；挑一条大约要拿几条新的来比
     nonisolated static let poolKeep = 40
@@ -34,6 +34,8 @@ final class DYLocalFeed: DYFeedPlanner {
     nonisolated static let exploreEvery = 5
     /// 每 25 条里留 1 条给以前老是划走的类型：口味会变，不能划几次就再也看不到
     nonisolated static let retryEvery = 25
+    /// 打分规则第几版：改了权重就加一，统计里才分得清改前改后
+    nonisolated static let tuning = 1
 
     /// 本次各来源放了几条（设置里能看到）
     private(set) var shown: [Origin: Int] = [:]
@@ -42,7 +44,8 @@ final class DYLocalFeed: DYFeedPlanner {
 
     @ObservationIgnored private var scope: String?
     @ObservationIgnored private var meta: [String: Meta] = [:]
-    @ObservationIgnored private var exploring: Set<String> = []
+    /// 不是按分数挑的：explore 没看过的类型、retry 再试一次
+    @ObservationIgnored private var kinds: [String: String] = [:]
     @ObservationIgnored private var badSeeds: Set<String> = []
     @ObservationIgnored private var owed = 20.0
     @ObservationIgnored private var changed = false
@@ -52,6 +55,11 @@ final class DYLocalFeed: DYFeedPlanner {
     @ObservationIgnored private var creatorAfter = Date.distantPast
     @ObservationIgnored private var seedAfter = Date.distantPast
     @ObservationIgnored private var running = false
+    // 统计：刚记的几条（划回来再看要改同一行）、还没划走就点了赞的、刚关注的人
+    @ObservationIgnored private var recentRows: [(id: String, row: DYFeedRow)] = []
+    @ObservationIgnored private var pending: [String: (score: Double, acts: [String])] = [:]
+    @ObservationIgnored private var justFollowed: [String: Date] = [:]
+    @ObservationIgnored private let store = DYFeedStatsStore()
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let account: () -> String
 
@@ -71,7 +79,7 @@ final class DYLocalFeed: DYFeedPlanner {
         save()
         scope = s
         taste = (try? Data(contentsOf: file(s))).flatMap { try? JSONDecoder().decode(DYTaste.self, from: $0) } ?? DYTaste()
-        meta = [:]; exploring = []; badSeeds = []; creatorStock = []; creatorAsked = []
+        meta = [:]; kinds = [:]; recentRows = []; pending = [:]; justFollowed = [:]; badSeeds = []; creatorStock = []; creatorAsked = []
         creatorAfter = .distantPast; seedAfter = .distantPast
         owed = 20; changed = false; unsaved = 0; shown = [:]; explored = 0
     }
@@ -103,18 +111,25 @@ final class DYLocalFeed: DYFeedPlanner {
 
     // MARK: 学（不管现在用哪种推荐都学，切过来就能用）
 
-    func watched(_ a: DYAweme, played: Double, finished: Bool, now: Date = Date()) {
+    /// feed：在推荐页看的才进统计，搜索、主页里点开的只学喜好
+    func watched(_ a: DYAweme, played: Double, finished: Bool, feed: Bool = false, now: Date = Date()) {
         ensureScope()
+        let score = taste.score(a, now: now)
         guard let r = taste.watch(a, played: played, finished: finished, now: now) else { return }
+        if feed { record(a, score: score, played: played, finished: finished, r: r, now: now) }
         // 比平时看得都多、或刚出来就划走：后面排好的重新挑
         noteChange(strong: abs(r) >= 0.7)
         DYLiveModel.log("DDTASTE watch \(a.id) \(String(format: "%.0f/%.0f", played, a.duration)) r=\(String(format: "%.2f", r)) \(a.categories?.joined(separator: "/") ?? "-")")
     }
 
-    func act(_ a: DYAweme?, _ action: DYTaste.Action, now: Date = Date()) {
+    func act(_ a: DYAweme?, _ action: DYTaste.Action, played: Double = 0, now: Date = Date()) {
         guard let a else { return }
         ensureScope()
+        let score = taste.score(a, now: now)
         taste.act(a, action, now: now)
+        note(a.id, action.rawValue, score: score)
+        // 标了不感兴趣马上就从列表里拿走，等不到划走那一步
+        if action == .dislike { record(a, score: score, played: played, finished: false, r: nil, now: now) }
         if action == .dislike, let seed = meta[a.id]?.seed, !seed.isEmpty { badSeeds.insert(seed) }
         noteChange(strong: true)
         DYLiveModel.log("DDTASTE \(action.rawValue) \(a.id) \(a.categories?.joined(separator: "/") ?? "-")")
@@ -123,7 +138,91 @@ final class DYLocalFeed: DYFeedPlanner {
     func followed(_ uid: String) {
         ensureScope()
         taste.follow(uid)
+        justFollowed[uid] = Date()
         noteChange(strong: true)
+    }
+
+    // MARK: 统计
+
+    private var rowsFile: URL { directory.appendingPathComponent((scope ?? "guest") + ".rows.jsonl") }
+
+    private func note(_ id: String, _ act: String, score: Double) {
+        if let i = recentRows.lastIndex(where: { $0.id == id }) {
+            guard !recentRows[i].row.a.contains(act) else { return }
+            recentRows[i].row.a.append(act)
+            store.append(recentRows[i].row, to: rowsFile)
+            return
+        }
+        if pending.count > 40 { pending = [:] }
+        // 分数取第一次动作之前的：点了赞再打分就不是「猜」了
+        var p = pending[id] ?? (score, [])
+        if !p.acts.contains(act) { p.acts.append(act) }
+        pending[id] = p
+    }
+
+    private func record(_ a: DYAweme, score: Double, played: Double, finished: Bool, r: Double?, now: Date) {
+        let early = pending.removeValue(forKey: a.id)
+        var acts = early?.acts ?? []
+        if let uid = a.author.uid, let at = justFollowed.removeValue(forKey: uid), now.timeIntervalSince(at) < 600 { acts.append("follow") }
+        if let i = recentRows.lastIndex(where: { $0.id == a.id }) {
+            var row = recentRows[i].row
+            row.p = ((row.p + played) * 10).rounded() / 10
+            row.f = row.f || finished
+            row.r = [row.r, r].compactMap { $0 }.max()
+            row.a += acts.filter { !row.a.contains($0) }
+            recentRows[i].row = row
+            store.append(row, to: rowsFile)
+            return
+        }
+        // 上次退出时留下的几条，不知道当时是谁挑的，不记
+        let mine = meta[a.id]?.placed == true
+        guard mine || !active, a.live == nil, a.isAd != true, a.images.isEmpty, a.duration > 0 else { return }
+        let from = mine ? (meta[a.id]?.origin ?? .web).rawValue : DYShortMix.shared.origin(a.id)
+        func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+        var row = DYFeedRow(t: Int(now.timeIntervalSince1970 * 1000), e: mine ? "local" : "web", o: from, k: mine ? kinds[a.id] : nil,
+                            d: a.duration.rounded(), p: (played * 10).rounded() / 10, f: finished, r: r.map(round2), s: round2(early?.score ?? score))
+        if let last = recentRows.last?.row.t, row.t <= last { row.t = last + 1 }
+        row.c = Array((a.categories ?? []).prefix(3))
+        row.h = Array((a.hashtagNames ?? []).prefix(6))
+        row.u = Self.code(a.author.uid ?? "")
+        row.a = acts
+        row.m = DYShortMixLevel.current.perTen
+        row.x = UserDefaults.standard.bool(forKey: DYLaunchAutoNext.autoNextKey)
+        row.v = Self.tuning
+        recentRows.append((a.id, row))
+        if recentRows.count > 60 { recentRows.removeFirst() }
+        store.append(row, to: rowsFile)
+    }
+
+    /// 作者编号加上本机随机数再打乱：同一个作者代号一样，但从代号看不出是谁
+    private static func code(_ uid: String) -> String {
+        guard !uid.isEmpty else { return "" }
+        let key = "douduo_feed_stats_salt_v1", d = UserDefaults.standard
+        let salt = d.string(forKey: key) ?? UUID().uuidString
+        d.set(salt, forKey: key)
+        var h: UInt64 = 14695981039346656037
+        for b in (salt + uid).utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return String(h, radix: 36)
+    }
+
+    func statRows() async -> [DYFeedRow] {
+        ensureScope()
+        return await store.rows(rowsFile)
+    }
+
+    func clearStats() {
+        ensureScope()
+        recentRows = []
+        pending = [:]
+        store.clear(rowsFile)
+    }
+
+    func exportStats() async -> URL? {
+        ensureScope()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return await store.export(rowsFile, build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "", day: f.string(from: Date()))
     }
 
     // MARK: 挑（DYFeedPlanner）
@@ -144,7 +243,8 @@ final class DYLocalFeed: DYFeedPlanner {
         owed = min(owed + Self.choices * Double(items.count), 40)
         for a in items {
             shown[meta[a.id]?.origin ?? .web, default: 0] += 1
-            if exploring.contains(a.id) { explored += 1 }
+            meta[a.id]?.placed = true
+            if kinds[a.id] != nil { explored += 1 }
         }
     }
 
@@ -153,7 +253,8 @@ final class DYLocalFeed: DYFeedPlanner {
         owed -= Self.choices * Double(items.count)
         for a in items {
             shown[meta[a.id]?.origin ?? .web, default: 0] -= 1
-            if exploring.remove(a.id) != nil { explored -= 1 }
+            meta[a.id]?.placed = false
+            if kinds.removeValue(forKey: a.id) != nil { explored -= 1 }
         }
     }
 
@@ -168,6 +269,7 @@ final class DYLocalFeed: DYFeedPlanner {
         var have = Set(existing.map(\.id))
         var list = pool.filter { have.insert($0.id).inserted }
         for (i, a) in list.filter({ meta[$0.id] == nil }).enumerated() { meta[a.id] = Meta(origin: .web, order: i, at: now) }
+        for a in list { kinds[a.id] = nil }   // 上回挑中但没放出去的，重新算
         // 别处拿来的：每种在候选里留一点就够，其余先放着
         func room(_ o: Origin, _ cap: Int) -> Int { max(0, cap - list.filter { meta[$0.id]?.origin == o }.count) }
         func join(_ items: [(DYAweme, String)], _ o: Origin) {
@@ -203,7 +305,7 @@ final class DYLocalFeed: DYFeedPlanner {
             if (existing.count + picks.count + 1) % Self.retryEvery == 0, let c = again.popLast(),
                !recent.contains(where: { $0.categories?.first == c.item.categories?.first }) {
                 rest.removeAll { $0.item.id == c.item.id }
-                exploring.insert(c.item.id)
+                kinds[c.item.id] = "retry"
                 picks.append(c.item)
                 recent.append(c.item)
                 continue
@@ -215,7 +317,7 @@ final class DYLocalFeed: DYFeedPlanner {
                     let s = quality(c.item, now: now) * 3 + lengthBonus(c.item, level) + jitter(c.item.id) - repetition(c.item, recent, level)
                     if best == nil || s > best!.score { best = (i, s) }
                 }
-                if let best { exploring.insert(rest[best.i].item.id) }
+                if let best { kinds[rest[best.i].item.id] = "explore" }
             }
             if best == nil {
                 for (i, c) in rest.enumerated() {
@@ -242,7 +344,7 @@ final class DYLocalFeed: DYFeedPlanner {
         if meta.count > 600 {
             let live = Set(out.map(\.id)).union(existing.suffix(60).map(\.id))
             meta = meta.filter { live.contains($0.key) }
-            exploring.formIntersection(live)
+            kinds = kinds.filter { live.contains($0.key) }
         }
         if let a = picks.first {
             DYLiveModel.log("DDLOCAL pick=\(picks.count)/\(list.count) first=\(a.id) \(meta[a.id]?.origin.rawValue ?? "-") \(a.categories?.joined(separator: "/") ?? "-") owed=\(Int(owed))")

@@ -225,6 +225,11 @@ struct DYSettingsScreen: View {
                                      subtitle: DYLocalFeed.shared.learned) { EmptyView() }
                     }
                     .accessibilityIdentifier("settings.taste")
+                    NavigationLink { DYFeedStatsScreen() } label: {
+                        DDSettingRow(icon: "chart.bar.fill", tint: DDSettingTint.blue, title: "推荐效果统计",
+                                     subtitle: "看看推荐得准不准，可以导出") { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.feedStats")
                     DDSettingRow(icon: "sparkles.tv", tint: DDSettingTint.blue, title: "推荐跟着观看调整",
                                  subtitle: DYWatchReportStatus.shared.text.isEmpty ? "看完、点赞的会告诉抖音" : DYWatchReportStatus.shared.text) { EmptyView() }
                     DDSettingRow(icon: "rectangle.stack.badge.plus", tint: DDSettingTint.blue, title: feedSource == .local ? "短视频优先" : "混入短视频",

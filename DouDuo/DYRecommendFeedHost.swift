@@ -131,7 +131,7 @@ extension DYRecommendFeedHost {
         saveSession()
         showToast("将减少此类推荐")
         DYShortMix.shared.disliked(id)
-        DYLocalFeed.shared.act(disliked, .dislike)
+        DYLocalFeed.shared.act(disliked, .dislike, played: DYWatchSignals.shared.played(id))
         Task {
             await DYVideoCache.shared.markWatched(id)
             do {
@@ -648,7 +648,7 @@ extension DYRecommendFeedHost {
         if feed.finishedOfflineID == old { feed.finishedOfflineID = nil }
         if feed.onlineContinuationID == old { feed.onlineContinuationID = nil }
         guard !feed.offlinePlayback else { return }
-        let seen = bridge.leftVideo(old.flatMap { id in feed.items.first { $0.id == id } })
+        let seen = bridge.leftVideo(old.flatMap { id in feed.items.first { $0.id == id } }, feed: true)
         guard let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
         // 只要划到就算看过：之后推荐再推这条直接跳过
         DYSeenHistory.shared.mark(new)

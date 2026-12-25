@@ -20,6 +20,7 @@ protocol ObservableObject: AnyObject {}
 enum DYVideoFit { static let preferenceKey = "fit" }
 enum DYLiveModel { static func log(_ s: String) {} }
 enum DYListKind { case like, collect }
+enum DYLaunchAutoNext { static let autoNextKey = "douyin_autoplay_v1" }
 private extension Double { func clamped(_ lo: Double, _ hi: Double) -> Double { min(max(self, lo), hi) } }
 struct Fail: Error {}
 typealias Page = (items: [DYAweme], cursor: String, hasMore: Bool)
@@ -139,14 +140,57 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     await p.refill(b, now: at(5), seen: { _ in false })
     check(b.likeCalls == calls && b.askedPosts.count == 1, "打底只做一次，同一个作者不反复问")
 
+    // —— 统计 ——
+    func row(_ t: Int, _ s: Double, _ r: Double?, p: Double = 10, f: Bool = false, a: [String] = []) -> DYFeedRow { DYFeedRow(t: t, e: "web", o: "web", k: nil, d: 20, p: p, f: f, r: r, s: s, a: a) }
+    let sum = DYFeedSummary([row(1, 0, 1, p: 20, f: true, a: ["like", "collect"]), row(2, 0, -1, p: 1), row(3, 0, -1, p: 1, f: true), row(4, 0, nil, p: 2, a: ["dislike"])])
+    check(sum.count == 4 && sum.finished == 0.5 && sum.skipped == 0.5 && sum.seconds == 6 && sum.loved == 0.25 && sum.disliked == 0.25, "汇总算得对")
+    check(DYFeedSummary([]).count == 0 && DYFeedSummary.hitRate([row(1, 0, 1)]) == nil, "没记录、太少时不乱算")
+    let good = (0..<20).map { row($0, 1, 1) }, bad = (20..<40).map { row($0, -1, -1) }
+    check(DYFeedSummary.hitRate(good + bad) == 1 && DYFeedSummary.hitRate(good.map { var x = $0; x.s = 0; return x } + bad.map { var x = $0; x.s = 0; return x }) == 0.5, "全猜对 = 100%，打分都一样 = 50%")
+    uid = "S"
+    UserDefaults.standard.set("web", forKey: DYFeedSource.key)
+    let st = DYLocalFeed(directory: tmp, account: { uid }), v1 = make("one", cat, 20, by: "au")
+    st.act(v1, .like, now: t0); st.followed("au")
+    st.watched(v1, played: 5, finished: false, feed: true, now: Date())
+    st.act(v1, .collect); st.act(v1, .collect)
+    st.watched(v1, played: 20, finished: true, feed: true, now: Date())
+    st.watched(make("other", cat, 20), played: 20, finished: true, now: Date())
+    st.act(make("bad", film, 20, by: "au"), .dislike, played: 4, now: Date())
+    st.watched(make("ad", cat, 20, ad: true), played: 20, finished: true, feed: true, now: Date())
+    var sr = await st.statRows()
+    check(sr.count == 2 && sr[0].a.sorted() == ["collect", "follow", "like"] && sr[0].p == 25 && sr[0].f, "划回来再看、先点赞后划走，都并进同一行；别的页面和广告不记")
+    check(sr[0].s == 0 && sr[1].a == ["dislike"] && sr[1].p == 4, "猜的分数取点赞之前的；不感兴趣也记下来")
+    check(sr[0].u == sr[1].u && !sr[0].u.isEmpty && sr[0].u != "au", "作者只留代号")
+    let statFile = tmp.appendingPathComponent("S.rows.jsonl")
+    let h = try! FileHandle(forWritingTo: statFile); try! h.seekToEnd(); try! h.write(contentsOf: Data("{\"t\":5,\n".utf8)); try! h.close()
+    st.watched(make("two", cat, 20), played: 9, finished: false, feed: true, now: Date())
+    sr = await st.statRows()
+    check(sr.count == 3, "写坏一行不影响别的")
+    let out2 = await st.exportStats()
+    let text = String(decoding: try! Data(contentsOf: out2!), as: UTF8.self)
+    check(text.contains("\"rows\"") && text.contains("宠物猫") && !text.contains("\"au\"") && !text.contains("\"one\""), "导出的文件里没有作品编号和作者")
+    let big = DYFeedStatsStore(), bigFile = tmp.appendingPathComponent("big.jsonl")
+    var fat = row(0, 0.5, 0.5); fat.h = (0..<6).map { "很长很长的话题名字\($0)" }; fat.c = cat
+    for i in 0..<9000 { fat.t = i; big.append(fat, to: bigFile) }
+    let kept = await big.rows(bigFile), size = (try! FileManager.default.attributesOfItem(atPath: bigFile.path)[.size] as! NSNumber).intValue
+    check(kept.count == DYFeedStatsStore.keep && kept.last!.t == 8999 && size < DYFeedStatsStore.maxBytes + 1000, "只留最近 3000 条，文件不会一直变大（\(size / 1000) KB）")
+    st.clearStats()
+    sr = await st.statRows()
+    check(sr.isEmpty && st.taste.watched > 0, "清空统计不影响喜好")
+    UserDefaults.standard.set("local", forKey: DYFeedSource.key)
+    st.watched(make("left", cat, 20), played: 9, finished: false, feed: true, now: Date())
+    sr = await st.statRows()
+    check(sr.isEmpty, "上次留下来的几条不知道谁挑的，不记")
+
     // —— 接上真实的推荐列表，假用户刷 300 条 ——
     func run(_ local: Bool, seed: UInt64, person: Person, autoplay: Bool = false, flipAt: Int? = nil) async -> (feel: [Double], items: [DYAweme], pages: Int) {
         let w = World(seed), bridge = DouyinBridge(), model = DYFeedModel(defaults: UserDefaults(suiteName: "local-feed-\(seed)")!)
         bridge.page = { (0..<10).map { _ in w.one() } }
-        uid = "sim\(seed)"
+        uid = "sim\(seed)\(local ? "L" : "W")"   // 各学各的，都从零开始
         DYShortMix.shared.reset()
         let plan = DYLocalFeed(directory: tmp, account: { uid })
-        DYFeedModel.planner = local ? plan : nil
+        UserDefaults.standard.set(local ? "local" : "web", forKey: DYFeedSource.key)
+        DYFeedModel.planner = plan
         var who = person, rng = RNG(s: seed &+ 99), now = Date(), feels: [Double] = []
         await model.loadMore(bridge)
         for i in 0..<300 {
@@ -156,8 +200,8 @@ struct Person { var loves: Set<String>; var hates: Set<String>
             feels.append(u)
             let mean = (u > 0 ? 1.0 : u < 0 ? 0.08 : 0.35) * (a.duration > 180 ? 0.25 : 1)
             let part = autoplay ? 1 : min(max(mean + Double.random(in: -0.3...0.3, using: &rng), 0.02), 2)
-            plan.watched(a, played: max(part * a.duration, 0.5), finished: part >= 1, now: now)
             if u > 0, Double.random(in: 0..<1, using: &rng) < 0.15 { plan.act(a, .like, now: now) }
+            plan.watched(a, played: max(part * a.duration, 0.5), finished: part >= 1, feed: true, now: now)
             now += max(part * a.duration, 1)
             // 和 DYRecommendFeedHost.planAhead 同一个顺序
             if local {
@@ -168,8 +212,18 @@ struct Person { var loves: Set<String>; var hates: Set<String>
             } else if model.items.count - i - 1 < 6 { await model.loadMore(bridge) }
         }
         check(Set(model.items.map(\.id)).count == model.items.count, (local ? "本地" : "网页") + "：没有重复的")
+        let rows = await plan.statRows()
+        check(rows.count >= 295 && rows.allSatisfy { $0.e == (local ? "local" : "web") }, (local ? "本地" : "网页") + "：每条都记进统计，来源没记错（\(rows.count) 条）")
+        if let h = DYFeedSummary.hitRate(rows) { hits.append((local, h)) }
+        if local, seed == 1 {
+            let s = DYFeedSummary(rows), e = rows.filter { $0.k == "explore" }.count, r = rows.filter { $0.k == "retry" }.count
+            print("  统计页会显示：\(s.count) 条 看完 \(Int(s.finished * 100))% 秒划走 \(Int(s.skipped * 100))% 平均 \(Int(s.seconds)) 秒 赞藏 \(Int(s.loved * 100))%；没看过的类型 \(e)，再试 \(r)")
+            check(e >= 5 && r >= 2 && s.loved > 0.02, "探索、再试、点赞都分得出来")
+        }
+        plan.clearStats()
         return (feels, Array(model.items.prefix(300)), bridge.pages)
     }
+    var hits: [(local: Bool, rate: Double)] = []
     func share(_ f: ArraySlice<Double>, _ v: Double) -> Int { Int(100 * Double(f.filter { $0 == v }.count) / Double(f.count)) }
     let me = Person(loves: ["萌宠", "美食"], hates: ["影视", "旅游", "音乐"])
     var web = (0, 0), loc = (0, 0), cost = (0, 0), kindsSeen = 99, worst = 0, longs = (0, 0)
@@ -187,6 +241,9 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     check(loc.0 > web.0 * 3 / 2 && loc.1 * 2 < web.1, "越刷越准：喜欢的多一半以上，不喜欢的少一半以上")
     check(kindsSeen >= 10 && worst <= 4, "没有越刷越窄")
     check(cost.1 <= cost.0 * 3 + 12, "多拉的页数有上限")
+    let rates = hits.map { "\($0.local ? "本地" : "网页") \(Int($0.rate * 100))%" }
+    print("  猜得准不准（50% 是瞎猜）：", rates)
+    check(hits.count == 8 && hits.allSatisfy { $0.rate > 0.6 }, "有固定口味的人，打分明显比瞎猜准")
     let flip = await run(true, seed: 9, person: Person(loves: ["萌宠"], hates: ["随拍"]), flipAt: 150)
     print("  换口味后每 50 条喜欢/不喜欢：", [150, 200, 250].map { "\(share(flip.feel[$0..<($0 + 50)], 1))/\(share(flip.feel[$0..<($0 + 50)], -1))" })
     print("  口味反过来后：原来喜欢的 \(share(flip.feel[100..<150], 1))% → 换口味 50 条后不喜欢的占 \(share(flip.feel[200...], -1))%，喜欢的 \(share(flip.feel[200...], 1))%")
@@ -213,7 +270,7 @@ MAIN = MAIN.replace("@MIX@", MIX)
 swiftc = shutil.which("swiftc") or "D:/tool/Swift/bin/swiftc.exe"
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     t = pathlib.Path(t); (t / "T.swift").write_text(STUBS + MODEL + MAIN, encoding="utf-8")
-    b = subprocess.run([swiftc, "-O", "-swift-version", "5", "-parse-as-library", "-o", str(t / "t.exe")] + [str(R / n) for n in ("DYTaste.swift", "DYLocalFeed.swift", "DYShortMix.swift", "DYHashtag.swift", "DYHashtagFilter.swift")] + [str(t / "T.swift")],
+    b = subprocess.run([swiftc, "-O", "-swift-version", "5", "-parse-as-library", "-o", str(t / "t.exe")] + [str(R / n) for n in ("DYTaste.swift", "DYFeedStats.swift", "DYLocalFeed.swift", "DYShortMix.swift", "DYHashtag.swift", "DYHashtagFilter.swift")] + [str(t / "T.swift")],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if b.returncode: print("FAIL 编译", (b.stdout + b.stderr)[-4000:]); sys.exit(1)
     r = subprocess.run([str(t / "t.exe"), str(t / "taste")], capture_output=True, text=True, encoding="utf-8", errors="replace"); print(r.stdout, end=""); bad = r.returncode != 0
@@ -223,13 +280,15 @@ def has(ok, m):
     print(("PASS " if ok else "FAIL ") + m); bad |= not ok
 h, lc, w, x, s, a, more, sig = (read(n) for n in ("DYRecommendFeedHost.swift", "DYFeedLifecycle.swift", "DYWatchSync.swift", "DouyinExtras.swift", "DYSettingsScreen.swift", "DouDuoApp.swift", "DouyinBridge+More.swift", "DYWatchSignals.swift"))
 has("DYFeedModel.planner = DYLocalFeed.shared" in a, "启动时接上")
-has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished)" in w and "played: w.played" in sig, "看了多久接上")
-has("DYLocalFeed.shared.act(item, .like)" in x and ".collect)" in f and "act(disliked, .dislike)" in h and "act(host.current, .comment)" in lc and "if follow { DYLocalFeed.shared.followed(uid) }" in more, "点赞、收藏、不感兴趣、看评论、关注都接上")
+has("DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished, feed: feed)" in w and "played: w.played" in sig, "看了多久接上")
+has("DYLocalFeed.shared.act(item, .like)" in x and ".collect)" in f and "act(disliked, .dislike, played: DYWatchSignals.shared.played(id))" in h and "act(host.current, .comment)" in lc and "if follow { DYLocalFeed.shared.followed(uid) }" in more, "点赞、收藏、不感兴趣、看评论、关注都接上")
 fc = h[h.index("func focusCurrent()"):h.index("func planAhead()")]
 has("guard feed.plan == nil else { Task { await planAhead() }; return }" in fc, "先起播、记完上一条再挑后面的")
 has("DYLocalFeed.shared.save()" in lc, "退到后台时存盘")
 has("(Array.isArray(a.video_tag) ? a.video_tag : []).filter(Boolean)" in f, "取抖音的分类")
 has('Picker("推荐来源", selection: $feedSource)' in s and "DYTasteScreen()" in s, "设置里能切换、能看喜好")
-src = read("DYTaste.swift") + read("DYLocalFeed.swift")
+has("}, feed: true)" in h and w.count("feed: true") == 0, "只有推荐页的进统计")
+has("DYFeedStatsScreen()" in s, "设置里能看统计")
+src = read("DYTaste.swift") + read("DYLocalFeed.swift") + read("DYFeedStats.swift") + read("DYFeedStatsScreen.swift")
 has("http" not in src and "'POST'" not in src and "URLSession" not in src, "喜好只存本机，不往外发")
 sys.exit(bad)
