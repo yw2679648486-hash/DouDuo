@@ -2363,6 +2363,7 @@ struct PlayerPage: View {
                 // 跳转还没落地：currentTime() 也还是旧位置，同样不报，让下载按落点给数据
                 if playbackIsActive, seekInFlight == nil {
                     DDNowPlaying.note(id, pos, owner: playbackID)
+                    DYDecodeInfo.note(p)
                     let now = p.currentTime().seconds
                     if now.isFinite {
                         DYStreamStore.shared.setPlayhead(id, now)

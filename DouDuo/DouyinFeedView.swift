@@ -31,6 +31,9 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
     struct Gear: Codable, Equatable, Sendable {
         let res: Int
         let url: String
+        /// 这一档里 H.264 / H.265 各自的地址（没有就是空）；旧缓存没有这两项
+        var avc: String? = nil
+        var hevc: String? = nil
     }
     /// 选中的清晰度说明（调试日志用）
     var q: String? = nil
@@ -1370,16 +1373,26 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       return rs[0] || null;
     };
     const gearList = v => {
-      const best = {};
+      const best = {}, one = { avc: {}, hevc: {} };
+      const link = l => pickRedirect(l) || pickPlay(l);
       for (const r of (v.bit_rate || [])) {
         if (!r || !withAudio(r) || !r.play_addr || !r.play_addr.url_list || !r.play_addr.url_list.length) continue;
         if (weakGear(r)) continue;
         const res = resOf(r);
         if (!res) continue;
         const score = (r.bit_rate || 0) * (r.is_h265 ? 1.4 : 1);
-        if (!best[res] || score > best[res].score) best[res] = { score, url: pickRedirect(r.play_addr.url_list) || pickPlay(r.play_addr.url_list) };
+        if (!best[res] || score > best[res].score) best[res] = { score, url: link(r.play_addr.url_list) };
+        const same = one[r.is_h265 ? 'hevc' : 'avc'];
+        if (!same[res] || score > same[res].score) same[res] = { score, url: link(r.play_addr.url_list) };
       }
-      return Object.keys(best).map(k => ({ res: +k, url: best[k].url })).filter(g => g.url).sort((x, y) => y.res - x.res);
+      // 手机端的档位表里只有 H.265，H.264 单独放在 play_addr_h264
+      const h4 = v.play_addr_h264, hr = h4 && h4.url_list && h4.url_list.length ? Math.min(h4.width || 0, h4.height || 0) : 0;
+      if (hr && !one.avc[hr]) { one.avc[hr] = { url: link(h4.url_list) }; if (!best[hr]) best[hr] = one.avc[hr]; }
+      return Object.keys(best).map(k => {
+        const g = { res: +k, url: best[k].url };
+        for (const c of ['avc', 'hevc']) if (one[c][k] && one[c][k].url) g[c] = one[c][k].url;
+        return g;
+      }).filter(g => g.url).sort((x, y) => y.res - x.res);
     };
     // 抖音作品 → 精简结构（推荐 / 关注 / 搜索 / 喜欢 / 收藏 / 历史 / 作品 共用）
     // 图文的背景音乐：音乐播放地址优先；部分作品的 play_url 是空的（授权曲目常见），
@@ -4022,6 +4035,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                 }
             } else if !DYClassicBarState.shared.hidden.contains(mainTab) {
                 DYClassicBottomBarHost(tab: mainTab, unread: noticeUnread, immersive: cleanScreen && mainTab == .home,
+                                   refreshing: refreshing, refreshable: tab != .live,
                                    onSelect: { target in
                                        // 已经在首页再点「首页」：刷新当前频道，和再点一次顶栏的频道名一样
                                        if target == .home, mainTab == .home { tapChannel(tab) } else { mainTab = target }

@@ -79,13 +79,15 @@ class LiteUI(unittest.TestCase):
         self.assertIn("$barOpacity, in: DYFloatingBar.opacityRange", SETTINGS)
         self.assertNotIn(".fill(.bar)", bar)
         # 滑块先动、页面后换：图层动画立刻提交，不等整页排完
-        pick = bar[bar.index("private func select("):][:760]
+        pick = bar[bar.index("private func select("):][:900]
         self.assertLess(pick.index("pill.slide(to:"), pick.index("asyncAfter"))
         self.assertLess(pick.index("asyncAfter"), pick.index("else { onSelect(target) }"))
         self.assertIn("CATransaction.flush()", read("DYSlidingPill.swift"))
         self.assertNotIn("matchedGeometryEffect", bar)
         self.assertIn("if target == .home, mainTab == .home { tapChannel(tab) } else { mainTab = target }", FEED, "在首页再点首页 = 刷新")
-        self.assertIn("if tapped == nil { onSelect(target) }", bar)
+        self.assertIn('Image(systemName: "arrow.clockwise")', bar)
+        self.assertIn("holdsArrow || (tappedRefresh && refreshing)", bar, "没刷完就接着转")
+        self.assertIn("refreshable: tab != .live", FEED)
         top = CLASSIC_SCREEN[CLASSIC_SCREEN.index("private var topBar: some View"):][:2600]
         self.assertIn("ForEach(DYClassicChannelDrag.order", top)
         self.assertLess(top.index("DYBarGlass("), top.index("headerSearch"), "搜索单独在玻璃胶囊右侧")
@@ -165,6 +167,25 @@ precondition(b("{\"status_code\":0,\"user\":{\"uid\":\"1\"}}") == true)
 precondition(b("{\"status_code\":0,\"user\":null}") == nil && b("") == nil && b("<html>") == nil && b("{\"status_code\":2154}") == nil)
 print("ok")
 """)
+
+    def test_video_codec(self):
+        plan = read("DYStreamPlan.swift")
+        pick = plan[plan.index("    static func pickResolution("):plan.index("    static func topUp(")]
+        run_swift("import Foundation\nenum DYStreamPlan {\n" + pick + "}\n" + read("DYVideoCodec.swift") + r"""
+let g: [DYVideoCodec.Gear] = [(1080, "a1080", nil, "a1080"), (720, "a720", "c720", "a720"), (540, "c540", "c540", "h540")]
+typealias C = DYVideoCodec
+precondition(C.auto.choose(g, target: nil) == nil, "都是自动：用默认地址")
+precondition(C.auto.choose(g, target: 720)! == (720, "a720", ""))
+precondition(C.avc.choose(g, target: nil)! == (720, "c720", "-avc"), "H.264 里最清晰的")
+precondition(C.avc.choose(g, target: 1080)! == (720, "c720", "-avc") && C.avc.choose(g, target: 540)! == (540, "c540", ""))
+precondition(C.hevc.choose(g, target: nil)! == (1080, "a1080", "") && C.hevc.choose(g, target: 540)! == (540, "h540", "-hevc"))
+let only: [DYVideoCodec.Gear] = [(1080, "x", nil, "x"), (720, "y", nil, "y")]
+precondition(C.avc.choose(only, target: nil) == nil && C.avc.choose(only, target: 720)! == (720, "y", ""), "没有这种格式就照自动来")
+precondition(C.avc.choose([(720, "old", nil, nil)], target: 720)! == (720, "old", "") && C.hevc.choose([], target: 720) == nil, "旧缓存没有分格式")
+print("ok")
+""")
+        self.assertIn("DYDecodeInfo.note(p)", PLAYER)
+        self.assertIn('Picker("解码格式", selection: $codec)', SETTINGS)
 
     def test_danmaku_settings_and_block(self):
         run_swift(read("DYDanmakuBlock.swift") + r"""

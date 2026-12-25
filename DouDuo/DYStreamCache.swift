@@ -44,14 +44,12 @@ enum DYVideoQuality: String, CaseIterable, Identifiable {
     }
     static var current: DYVideoQuality { stored(cellular: DYNetPath.shared.cellular) }
 
-    static func pick(_ gears: [DYAweme.Gear], target: Int) -> DYAweme.Gear? {
-        DYStreamPlan.pickResolution(gears.map(\.res), target: target).flatMap { r in gears.first { $0.res == r } }
-    }
-
-    static func choice(for item: DYAweme) -> (res: Int, url: URL)? {
-        guard let target = current.target, let gears = item.gears, let g = pick(gears, target: target),
+    /// 按选的清晰度和解码格式挑一档；nil = 用默认地址
+    static func choice(for item: DYAweme) -> (name: String, url: URL)? {
+        guard let gears = item.gears,
+              let g = DYVideoCodec.current.choose(gears.map { ($0.res, $0.url, $0.avc, $0.hevc) }, target: current.target),
               let url = URL(string: g.url), url.absoluteString != item.play else { return nil }
-        return (g.res, url)
+        return (String(g.res) + g.tag, url)
     }
 }
 
@@ -330,13 +328,13 @@ final class DYStreamStore: @unchecked Sendable {
     @discardableResult
     func register(_ item: DYAweme, remote: URL) -> String {
         let chosen = DYVideoQuality.choice(for: item)
-        let key = chosen.map { item.id + "~" + String($0.res) } ?? item.id
+        let key = chosen.map { item.id + "~" + $0.name } ?? item.id
         var sources = [chosen?.url, remote, item.play.flatMap(URL.init(string:)), item.playAlt.flatMap(URL.init(string:))].compactMap { $0 }
         var seen = Set<URL>(); sources = sources.filter { seen.insert($0).inserted }
         lock.lock(); defer { lock.unlock() }
         items[item.id] = item
         if let e = entries[key] { e.item = item; e.sources = sources; e.lastUsed = Date(); return key }
-        DYLiveModel.log("DDQUALITY \(item.id.suffix(6)) want=\(DYVideoQuality.current.rawValue) cellular=\(DYNetPath.shared.cellular) pick=\(chosen.map { String($0.res) } ?? "auto") gears=\((item.gears ?? []).map { String($0.res) }.joined(separator: ","))")
+        DYLiveModel.log("DDQUALITY \(item.id.suffix(6)) want=\(DYVideoQuality.current.rawValue) cellular=\(DYNetPath.shared.cellular) codec=\(DYVideoCodec.current.rawValue) pick=\(chosen?.name ?? "auto") gears=\((item.gears ?? []).map { String($0.res) }.joined(separator: ","))")
         let e = DYStreamEntry(key: key, item: item, sources: sources)
         e.loadMeta()
         entries[key] = e

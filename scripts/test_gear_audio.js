@@ -20,4 +20,11 @@ const gs = gearList(v);
 assert.deepStrictEqual(gs.map(x => x.res), [1080, 540], '每个分辨率一档，高到低');
 assert.strictEqual(gs[0].url, 'https://v/normal_1080_0/mp4', '1080 选带声音的 mp4');
 assert.strictEqual(gs[1].url, 'https://v/normal_540_0/mp4', '540 选有效码率最高的一档');
+// 每档分别给出 H.264 / H.265 的地址，供「解码格式」挑
+assert.strictEqual(gs[0].avc, 'https://v/normal_1080_0/mp4'); assert(!('hevc' in gs[0]), '没有就不给');
+assert.strictEqual(gs[1].avc, 'https://v/normal_540_0/mp4'); assert.strictEqual(gs[1].hevc, 'https://v/540_2_1/mp4');
+// 手机端：档位表里只有 H.265，H.264 单独给
+const phone = gearList({ bit_rate: [Object.assign(g('720_1_1', 9e5, 'mp4', 1), { play_addr: { width: 720, height: 1280, url_list: ['h720'] } }),
+  Object.assign(g('540_1_1', 6e5, 'mp4', 1), { play_addr: { width: 576, height: 1024, url_list: ['h576'] } })], play_addr_h264: { width: 576, height: 1024, url_list: ['c576'] } });
+assert.deepStrictEqual(phone, [{ res: 720, url: 'h720', hevc: 'h720' }, { res: 576, url: 'h576', avc: 'c576', hevc: 'h576' }]);
 console.log('ok gear audio');

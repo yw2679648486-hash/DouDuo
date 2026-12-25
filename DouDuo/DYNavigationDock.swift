@@ -226,6 +226,9 @@ struct DYClassicBottomBar: View {
     let tab: DYMainTab
     let unread: Int
     let immersive: Bool
+    /// 推荐正在刷新 / 现在这个频道再点「首页」能不能刷新
+    let refreshing: Bool
+    let refreshable: Bool
     let onSelect: (DYMainTab) -> Void
     let onImmersive: () -> Void
     /// 「更多」弹概念同款对话框（DYMoreBubble）
@@ -235,6 +238,12 @@ struct DYClassicBottomBar: View {
     /// 点下去先滑过去的那一格；页面真正换好后清掉
     @State private var tapped: DYMainTab?
     @State private var pill = DYSlidingPillModel()
+
+    /// 再点「首页」刷新时，文字换成转圈的弯箭头：至少转一小会儿，还没刷完就接着转
+    @State private var refreshTaps = 0
+    @State private var holdsArrow = false
+    @State private var tappedRefresh = false
+    private var spinning: Bool { holdsArrow || (tappedRefresh && refreshing) }
 
     private var shown: DYMainTab { tapped ?? tab }
     private var overVideo: Bool { tab == .home }
@@ -273,6 +282,13 @@ struct DYClassicBottomBar: View {
         .frame(maxWidth: .infinity)
         .animation(DYMotion.fade, value: immersive)
         .animation(DYMotion.select, value: shown)
+        .animation(DYMotion.quick, value: spinning)
+        .task(id: refreshTaps) {
+            guard refreshTaps > 0 else { return }
+            try? await Task.sleep(for: .seconds(0.7))
+            if !Task.isCancelled { holdsArrow = false }
+        }
+        .onChange(of: spinning) { _, on in if !on { tappedRefresh = false } }
         .onChange(of: tab) { _, now in if tapped == now { tapped = nil } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.bottomBar")
@@ -291,7 +307,13 @@ struct DYClassicBottomBar: View {
     private func select(_ target: DYMainTab) {
         guard target != shown else {
             // 已经在这一页又点了一次（首页 = 刷新）；还在换过来的路上就不算
-            if tapped == nil { onSelect(target) }
+            guard tapped == nil else { return }
+            if target == .home, refreshable {
+                holdsArrow = true
+                tappedRefresh = true
+                refreshTaps += 1
+            }
+            onSelect(target)
             return
         }
         pill.slide(to: Self.slot(target))
@@ -303,18 +325,28 @@ struct DYClassicBottomBar: View {
         }
     }
 
-    private func label(_ title: String, selected: Bool) -> some View {
+    private func label(_ title: String, selected: Bool, spinning: Bool = false) -> some View {
         Text(title)
             .font(.system(size: 16, weight: selected ? .semibold : .medium))
             .foregroundStyle(ink.opacity(selected ? 1 : 0.78))
             .lineLimit(1).minimumScaleFactor(0.8)
+            .opacity(spinning ? 0 : 1)
+            .overlay {
+                if spinning {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(ink)
+                        .symbolEffect(.rotate, options: .repeat(.continuous).speed(1.6), isActive: true)
+                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
     }
 
     private func item(_ title: String, _ target: DYMainTab, badge: Int = 0) -> some View {
         Button { select(target) } label: {
-            label(title, selected: shown == target)
+            label(title, selected: shown == target, spinning: target == .home && spinning)
                 .overlay {
                     if badge > 0 {
                         Text(badge > 99 ? "99+" : String(badge))
@@ -330,7 +362,7 @@ struct DYClassicBottomBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("douyin.tab.\(target)")
-        .accessibilityValue(shown == target ? "已选择" : "")
+        .accessibilityValue(target == .home && spinning ? "正在刷新" : shown == target ? "已选择" : "")
     }
 
     private var immersiveButton: some View {
@@ -612,12 +644,14 @@ struct DYClassicBottomBarHost: View {
     let tab: DYMainTab
     let unread: Int
     let immersive: Bool
+    let refreshing: Bool
+    let refreshable: Bool
     let onSelect: (DYMainTab) -> Void
     let onImmersive: () -> Void
     let moreItems: () -> [DYConceptMoreItem]
     var body: some View {
         GeometryReader { g in
-            DYClassicBottomBar(tab: tab, unread: unread, immersive: immersive, onSelect: onSelect,
+            DYClassicBottomBar(tab: tab, unread: unread, immersive: immersive, refreshing: refreshing, refreshable: refreshable, onSelect: onSelect,
                                onImmersive: onImmersive, moreItems: moreItems)
                 .padding(.leading, g.safeAreaInsets.leading)
                 .frame(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing)

@@ -32,6 +32,8 @@ struct DYSettingsScreen: View {
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
     @AppStorage("douyin_wide_landscape_v1") private var landscapeOnly = false
     @AppStorage("douyin_portrait_mix_v1") private var portraitMix = false
+    @AppStorage(DYVideoCodec.key) private var codec = DYVideoCodec.auto
+    @State private var decodeInfo = ""
     @AppStorage(DYVideoQuality.wifiKey) private var wifiQuality = DYVideoQuality.auto.rawValue
     @AppStorage(DYVideoQuality.cellularKey) private var cellularQuality = DYVideoQuality.auto.rawValue
     @State private var cacheBytes: Int64?
@@ -99,6 +101,13 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.quality.cellular")
                     }
+                    DDSettingRow(icon: "cpu", tint: DDSettingTint.blue, title: "解码格式", subtitle: codec.detail) {
+                        Picker("解码格式", selection: $codec) {
+                            ForEach(DYVideoCodec.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.codec")
+                    }
                     NavigationLink {
                         DYVideoLineScreen()
                     } label: {
@@ -107,7 +116,11 @@ struct DYSettingsScreen: View {
                     }
                     .accessibilityIdentifier("settings.line")
                 } header: { Text("清晰度") } footer: {
-                    Text("自动：用这条视频最清晰的一档。选固定清晰度时，没有这一档就用比它低的最近一档。")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("自动：用这条视频最清晰的一档。选固定清晰度时，没有这一档就用比它低的最近一档。清晰度和解码格式从后面的视频起生效，没有选的格式就用另一种。")
+                        if !decodeInfo.isEmpty { Text("正在看的视频：" + decodeInfo) }
+                    }
+                    .task { decodeInfo = await DYDecodeInfo.describe() ?? "" }
                 }
 
                 DYEnhanceSettingSection()
