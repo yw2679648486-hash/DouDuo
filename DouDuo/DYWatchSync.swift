@@ -31,7 +31,7 @@ final class DYWatchReporter {
         }
     }
 
-    /// 离开页面：看到哪儿了照报；还没满 1.5 秒的不算看过，下次回来重新计
+    /// 离开页面：这条照样结算；还没满 1.5 秒的不算看过，下次回来重新计
     func stop() {
         _ = bridge?.leftVideo(current)
         current = nil
@@ -43,20 +43,14 @@ final class DYWatchReporter {
 }
 
 extension DouyinBridge {
-    /// 从一条视频离开：把看到哪儿报给抖音，返回这条算不算看完（≥95%，或者放到过结尾）
+    /// 从一条视频离开：返回这条算不算看完（≥95%，或者放到过结尾）
     func leftVideo(_ item: DYAweme?) -> Bool {
         guard let item, item.live == nil, let left = DYWatchSignals.shared.leave(item.id) else { return false }
-        guard item.duration > 0 else { return left.finished }
-        if item.images.isEmpty, left.position > 0, DYAccountStore.shared.currentID != nil {
-            // 网页版同口径：离结尾不到 1 秒的报 0
-            let at = abs(item.duration - left.position) <= 1 ? 0 : left.position
-            Task { await reportProgress(item.id, duration: item.duration, at: at) }
-        }
-        return left.finished || left.position / item.duration >= 0.95
+        return left.finished || (item.duration > 0 && left.position / item.duration >= 0.95)
     }
 }
 
-/// 观看情况有没有传到抖音：设置 → 推荐来源那行小字里能看到
+/// 观看情况有没有传到抖音：设置 → 推荐那行小字里能看到
 @MainActor @Observable
 final class DYWatchReportStatus {
     static let shared = DYWatchReportStatus()
@@ -75,12 +69,18 @@ final class DYWatchReportStatus {
         return sent > 0 ? "本次已把 \(sent) 条观看告诉抖音" : ""
     }
 
+    /// 手机端推荐已去掉：它要把登录信息发给手机端接口，抖音过几分钟就会作废这次登录。
+    /// 选过它的回到网页版，当时存的设备编号也删掉。
+    static func dropMobileFeed(_ d: UserDefaults = .standard) {
+        for key in ["douyin_feed_source_v1", "douyin_mobile_device_v1"] { d.removeObject(forKey: key) }
+    }
+
     /// 接口回答 → 哪里没成功；都成功是 nil
     nonisolated static func problem(_ data: Data?) -> String? {
         guard let data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "没连上" }
         for (key, name) in [("stats", "播放"), ("history", "历史")] {
             guard let pair = root[key] as? [Any], let http = pair.first as? Int, http != 0 else { continue }
-            if http == -10 { return "\(name)缺登录凭证，重新登录一次" }
+            if http == -10 { return "\(name)签名还没准备好" }
             let code = pair.count > 1 ? pair[1] as? Int : nil
             if http != 200 || code != 0 { return "\(name) \(http)/\(code.map(String.init) ?? "空")" }
         }

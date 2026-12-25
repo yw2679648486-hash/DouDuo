@@ -620,19 +620,6 @@ extension DYRecommendFeedHost {
         focusCurrent()
     }
 
-    /// 换了推荐来源：正在放的这条不动，后面的全换成新来源的
-    func feedSourceChanged() {
-        guard !feed.offlinePlayback else { return }
-        feed.offlineEpoch += 1   // 旧来源还没回来的请求作废
-        feed.dropUpcoming(after: currentIndex)
-        bridge.restartFeedPaging()
-        lastFeedPull = .distantPast
-        Task {
-            for _ in 0..<150 where feed.loading { try? await Task.sleep(for: .milliseconds(100)) }
-            await feed.loadMore(bridge)
-        }
-    }
-
     /// 换条时：上一条看到哪儿、看完没有（网页版同口径）+ 新一条起播 1.5 秒后上报
     func reportWatch(old: String?, new: String?) {
         if feed.finishedOfflineID == old { feed.finishedOfflineID = nil }

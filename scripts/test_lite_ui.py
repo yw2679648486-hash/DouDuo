@@ -133,57 +133,21 @@ class LiteUI(unittest.TestCase):
         self.assertIn("DYLaunchAutoNext.apply()", (ROOT / "DouDuo/DouDuoApp.swift").read_text())
         self.assertIn('Toggle("打开时自动连播", isOn: $launchAutoNext)', SETTINGS)
 
-    def test_mobile_feed(self):
-        src = read("DYMobileFeed.swift")
-        self.assertIn("?? .web", src, "默认网页版")
-        self.assertEqual(re.findall(r"case (web|mobile\b.*)", src[:src.index("static let key")]), ["web", 'mobile = "mobileAccount"'], "没有不带账号的选项")
-        fetch = FEED[FEED.index("func fetchFeed()"):][:420]
-        self.assertLess(fetch.index("fetchMobileFeed(refresh: refresh)"), fetch.index("refreshIndex += 1"), "手机端拿不到就接着走网页版")
-        # 没确认认出账号就不用：那时给的是谁都一样的大众内容
-        self.assertLess(src.index("guard state == true else { fail(.unconfirmed); return nil }"), src.index("return String(decoding: data, as: UTF8.self)"))
-        self.assertIn("checked = state != nil", src)
-        # 登录信息：没登录不请求、只带白名单里的几项、不跟跳转、不进日志、开启前先问
-        self.assertIn("guard !cookie.isEmpty else { DYMobileFeedStatus.shared.text = Problem.noLogin.text; return nil }", src)
-        self.assertIn("completionHandler(nil)", src)
-        self.assertIn("if next == .mobile { confirmsAccount = true }", src)
-        for line in src.splitlines():
-            if "log(" in line:
-                self.assertNotIn("cookie", line)
-                self.assertNotIn("account)", line)
-        self.assertIn(".onChange(of: feedSource) { _, _ in host.feedSourceChanged() }", read("DYFeedLifecycle.swift"))
-        # 安卓参数和标识要成对，否则只给热门池或空
-        part = src[src.index("    nonisolated static let device:"):src.index("    private static func checkAccount")].replace("nonisolated ", "")
-        head = src[src.index("    nonisolated static let host"):src.index("    enum Problem")].replace("nonisolated ", "")
-        run_swift("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\nenum M {\n" + head + part + "}\n" + r"""
-let box = UserDefaults.standard; box.removeObject(forKey: M.deviceKey)
-precondition(M.deviceID(webid: "7123456789012345678", box) == "7123456789012345678", "有网页版编号就用它")
-precondition(M.deviceID(webid: "7999999999999999999", box) == "7123456789012345678", "定了不再变")
-box.removeObject(forKey: M.deviceKey)
-let made = M.deviceID(webid: "abc", box)
-precondition(made.count == 19 && M.deviceID(webid: nil, box) == made, "没有就自己定一个并记住")
-box.removeObject(forKey: M.deviceKey)
-let r = M.feedRequest(cookie: "sessionid=a", device: made, first: true)
-let q = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)!.queryItems!
-func v(_ n: String) -> String? { q.first { $0.name == n }?.value }
-precondition(r.url!.absoluteString.hasPrefix("https://" + M.host + "/aweme/v1/feed/?"))
-precondition(v("device_platform") == "android" && v("ac") == "wifi" && v("device_type") != nil && v("resolution") != nil)
-precondition(r.value(forHTTPHeaderField: "User-Agent")!.hasPrefix("com.ss.android.ugc.aweme/" + v("version_code")!))
-precondition(Set(q.map(\.name)).count == q.count && v("pull_type") == "0" && v("device_id") == made)
-func pull(_ refresh: Bool) -> Bool { M.feedRequest(cookie: "", device: "1", first: false, refresh: refresh).url!.absoluteString.contains(refresh ? "pull_type=1&" : "pull_type=2&") }
-precondition(pull(true) && pull(false), "主动刷新 1，接着刷 2")
-precondition(r.value(forHTTPHeaderField: "Cookie") == "sessionid=a")
-precondition(M.accountCookie(["sessionid": "x", "msToken": "secret", "sid_tt": "", "uid_tt": "u"]) == "sessionid=x; uid_tt=u")
-func b(_ s: String) -> Bool? { M.recognizes(Data(s.utf8)) }
-precondition(b("{\"status_code\":8,\"user\":null}") == false)
-precondition(b("{\"status_code\":0,\"user\":{\"uid\":\"1\"}}") == true)
-func s(_ t: String) -> Bool? { M.recognizesSession(Data(t.utf8)) }
-precondition(s("{\"data\":{\"user_id\":12345678901},\"message\":\"success\"}") == true)
-precondition(s("{\"data\":{\"error_code\":13,\"user_id\":0},\"message\":\"error\"}") == false)
-precondition(s("{\"data\":{\"error_code\":7}}") == nil && s("") == nil)
-precondition(M.knowsAccount(Data("{\"user_digged\":1}".utf8)) && !M.knowsAccount(Data("{\"user_digged\":0,\"follow_status\":0}".utf8)))
-precondition(b("{\"status_code\":0,\"user\":null}") == nil && b("") == nil && b("<html>") == nil && b("{\"status_code\":2154}") == nil)
-print("ok")
-""")
+    def test_login_never_sent_to_phone_api(self):
+        """登录信息只能发给网页版域名：发给手机端接口（snssdk / amemv），抖音几分钟后就作废登录"""
+        self.assertFalse((ROOT / "DouDuo/DYMobileFeed.swift").exists())
+        for p in sorted((ROOT / "DouDuo").rglob("*.swift")):
+            s = p.read_text(encoding="utf-8")
+            if re.search(r"https://[a-z0-9.-]*(snssdk|amemv)\.com", s):
+                self.assertEqual(p.name, "DYPublicationRegionClient.swift", "只有查地区那一处能连，而且不带登录")
+                self.assertNotIn("DYNativeCookies", s)
+                self.assertNotIn('"Cookie"', s)
+                self.assertIn("configuration.httpCookieStorage = nil", s)
+            for gone in ("DYMobileFeed", "DYRecommendSource", "feedSourceChanged"):
+                self.assertNotIn(gone, s, p.name)
+        self.assertIn('["douyin_feed_source_v1", "douyin_mobile_device_v1"]', read("DYWatchSync.swift"))
+        self.assertIn("DYWatchReportStatus.dropMobileFeed()", read("DouDuoApp.swift"))
+        self.assertIn("if (!(await sdkReady())) return", FEED[FEED.index("private static let watchJS"):][:120], "没签名的写请求不发")
 
     def test_video_codec(self):
         plan = read("DYStreamPlan.swift")

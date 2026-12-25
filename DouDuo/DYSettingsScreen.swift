@@ -210,7 +210,8 @@ struct DYSettingsScreen: View {
                 }
 
                 Section {
-                    DYRecommendSourceRow()
+                    DDSettingRow(icon: "sparkles.tv", tint: DDSettingTint.blue, title: "推荐跟着观看调整",
+                                 subtitle: DYWatchReportStatus.shared.text.isEmpty ? "看完、点赞的会告诉抖音" : DYWatchReportStatus.shared.text) { EmptyView() }
                     NavigationLink {
                         DYHashtagFilterScreen(currentTags: [], embedded: true)
                     } label: {

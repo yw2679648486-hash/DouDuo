@@ -744,10 +744,6 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         DYLiveModel.log("DDWATCH \(a.id) \(d.flatMap { String(data: $0, encoding: .utf8) } ?? "fail")")
         #endif
     }
-    /// 划走时报看到哪儿（秒）。网页版离开每条视频都报一次
-    func reportProgress(_ id: String, duration: Double, at seconds: Double) async {
-        _ = try? await call(Self.progressJS, args: ["id": id, "total": String(Int(duration * 1000)), "at": String(Int(seconds * 1000))], attempts: 1)
-    }
     /// 自己的 sec_uid（拉「喜欢」列表要用）
     var selfSecCache: String?
 
@@ -780,7 +776,6 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     func fetchFeed() async throws -> (items: [DYAweme], hasMore: Bool) {
         let refresh = refreshRequested
         refreshRequested = false
-        if let page = await fetchMobileFeed(refresh: refresh) { return page }
         refreshIndex += 1
         #if DEBUG
         // 复现「开 App 时拉推荐失败」：前 N 次直接当网络失败（DOUDUO_FAIL_FEED=N）
@@ -811,20 +806,6 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
         if p.items.isEmpty, let m = p.msg, !m.isEmpty { throw DYError.blocked(m) }
         return (p.items, p.hasMore)
-    }
-
-    /// 设置里选了手机端推荐时先走这里。没选、被拦、全是重复的都返回 nil，由网页版推荐顶上。
-    private func fetchMobileFeed(refresh: Bool) async -> (items: [DYAweme], hasMore: Bool)? {
-        guard DYRecommendSource.current == .mobile, let text = await DYMobileFeed.fetch(refresh: refresh) else { return nil }
-        guard let out = await DYNativeJS.shared.run(prelude: Self.requestJS, body: Self.mobileFeedJS, args: ["text": text], name: "mobile/feed"),
-              let page = try? JSONDecoder().decode(DYFeedPage.self, from: Data(out.utf8)), !page.items.isEmpty else {
-            DYMobileFeed.fail(.refused("空"))
-            return nil
-        }
-        let new = DYMobileFeed.fresh(page.items.map(\.id))
-        guard !new.isEmpty else { DYMobileFeed.fail(.repeats); return nil }
-        DYMobileFeed.succeed("new=\(new.count)/\(page.items.count) \(page.diag ?? "-")")
-        return (page.items.filter { new.contains($0.id) }, true)
     }
 
     /// 真点赞 / 取消喜欢（网页签名 SDK 或原生票据签名，禁止静默吞掉 200 空回执）
@@ -1510,40 +1491,6 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     /// 不用 module/feed（module_id=3003101）：那是网页「精选」，横屏长视频多、偏大众，跟 App 推荐差很远。
     private static let tabFeedJS = tabFeedRequestJS + feedMapJS
 
-    /// 手机端推荐：响应已经由 DYMobileFeed 拿到（text），这里只做裁剪，字段和网页版同名。
-    /// 播放地址和网页版一样用跳转地址：能按「视频线路」重新分配节点，也不会几小时后过期。
-    private static let mobileFeedJS = #"""
-    const r = { s: 200, t: text, u: '' };
-    const d = parse(text);
-    if (!d) return JSON.stringify({ status: 0, items: [], hasMore: false, msg: null, diag: 'mobile bad-json' });
-    // 手机端的直播卡片没有 hls_pull_url_map，HLS 地址只在 SDK 数据里，补成网页版的样子
-    const liveNames = { md: 'SD2', ld: 'SD1', sd: 'SD2', hd: 'HD1', uhd: 'FULL_HD1', origin: 'FULL_HD1' };
-    for (const a of (d.aweme_list || [])) {
-      if (a && a.cell_room) {
-        const room = typeof a.cell_room.rawdata === 'string' ? parse(a.cell_room.rawdata) : a.cell_room.rawdata;
-        const su = room && room.stream_url;
-        if (su && !su.hls_pull_url_map) {
-          const pull = (su.live_core_sdk_data && su.live_core_sdk_data.pull_data) || {};
-          const sdk = typeof pull.stream_data === 'string' ? parse(pull.stream_data) : pull.stream_data;
-          const map = {};
-          for (const name of Object.keys(liveNames)) {
-            const main = sdk && sdk.data && sdk.data[name] && sdk.data[name].main;
-            if (main && main.hls && !main.enableEncryption) map[liveNames[name]] = main.hls;
-          }
-          su.hls_pull_url_map = map;
-          a.cell_room.rawdata = room;
-        }
-      }
-      const v = a && a.video;
-      if (!v) continue;
-      const rates = (v.bit_rate || []).filter(g => g && g.play_addr);
-      // 有些视频的 1080p 只以 adapt_lowest_ 档名给出，不是弱网档：比别的档都清楚时改掉档名，免得被当弱网档跳过
-      const top = Math.max(0, ...rates.filter(g => withAudio(g) && !weakGear(g)).map(resOf));
-      for (const g of rates) if (weakGear(g) && resOf(g) > top) g.gear_name = g.gear_name.replace(/adapt_lowest_|lower_?/ig, '');
-    }
-    const finish = x => x;
-    """# + feedMapJS
-
     private static let tabFeedRequestJS = #"""
     const P = Object.assign({}, base, { count: '10', refresh_index: refresh, video_type_select: '1',
       filterGids: '', share_aweme_id: '', live_insert_type: '', aweme_pc_rec_raw_data: behavior, view_count: views,
@@ -1555,7 +1502,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     const finish = x => x;
     """#
 
-    /// 推荐响应 → 精简列表。网页版和手机端共用；前面的脚本要先给出 r、d 和 finish。
+    /// 推荐响应 → 精简列表。前面的脚本要先给出 r、d 和 finish。
     private static let feedMapJS = #"""
 
     const raw = d.aweme_list || [];
@@ -1615,13 +1562,9 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       diag: 'tab s=' + r.s + ' code=' + d.status_code + ' signed=' + /a_bogus=/.test(r.u || '') + ' raw=' + raw.length + ' kept=' + items.length + ' tall=' + tall + ' follow=' + fol });
     """#
 
-    private static let progressJS = #"""
-    const r = await req('POST', '/aweme/v1/web/play/progress/?' + q({}),
-      new URLSearchParams({ item_id: id, item_duration: total, item_progress: at }).toString());
-    return JSON.stringify({ status: r.s });
-    """#
-
+    /// 等网页的安全 SDK 接管后再发：没签名的写请求会让抖音作废登录
     private static let watchJS = #"""
+    if (!(await sdkReady())) return JSON.stringify({ stats: [-10, null], history: [-10, null] });
     const s = await req('POST', '/aweme/v2/web/aweme/stats/?' + q({}),
       new URLSearchParams({ aweme_type: type, item_id: id, source: '0', play_delta: '1' }).toString());
     const ds = parse(s.t) || {};
@@ -7220,13 +7163,6 @@ extension DYFeedModel {
             replacement.pool.removeAll { previous.contains($0.id) }
         }
         return replacement
-    }
-
-    /// 丢掉当前条之后排好的和候选池里的；没有当前条时只清候选池
-    func dropUpcoming(after index: Int?) {
-        pool = []
-        if let index, index + 1 < items.count { items.removeSubrange((index + 1)...) }
-        hasMore = true
     }
 
     func replaceRecommendations(with replacement: DYFeedModel) {

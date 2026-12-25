@@ -18,7 +18,6 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
-    @AppStorage(DYRecommendSource.key) private var feedSource = DYRecommendSource.web
 
     func body(content: Content) -> some View {
         content
@@ -203,7 +202,6 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in host.remixUpcoming() }
-        .onChange(of: feedSource) { _, _ in host.feedSourceChanged() }
         .onReceive(DYOfflineDownloads.shared.$isOffline.removeDuplicates()) { offline in
             Task { await host.updateOfflineFeed(offline) }
         }

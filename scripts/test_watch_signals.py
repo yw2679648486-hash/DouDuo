@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""观看信号：看完 / 点赞 / 看满 30 秒、1 分钟 跟着下一次推荐请求带给抖音；划走时报看到哪儿；推荐不提前拉太多。"""
+"""观看信号：看完 / 点赞 / 看满 30 秒、1 分钟 跟着下一次推荐请求带给抖音；推荐不提前拉太多。"""
 import pathlib, re, shutil, subprocess, sys, tempfile
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 read = lambda n: (R / n).read_text(encoding="utf-8")
@@ -52,7 +52,7 @@ MAIN = r'''
 
     func p(_ t: String) -> String? { problem(Data(t.utf8)) }
     check(p("{\"stats\":[200,0],\"history\":[200,0]}") == nil && p("{\"stats\":[200,0],\"history\":[0,null]}") == nil, "上报成功")
-    check(p("{\"stats\":[-10,null],\"history\":[-10,null]}") == "播放缺登录凭证，重新登录一次", "缺凭证说清楚")
+    check(p("{\"stats\":[-10,null],\"history\":[-10,null]}") == "播放签名还没准备好", "缺凭证说清楚")
     check(p("{\"stats\":[200,null],\"history\":[200,0]}") == "播放 200/空" && problem(nil) == "没连上", "空回答算失败")
 } }
 '''
@@ -70,10 +70,10 @@ def has(ok, m):
     print(("PASS " if ok else "FAIL ") + m); bad |= not ok
 js = f[f.index("private static let tabFeedRequestJS"):][:900]
 has("aweme_pc_rec_raw_data: behavior, view_count: views" in js and "share_aweme_id: ''" in js, "推荐请求带上观看信号和已看条数")
-fetch = f[f.index("func fetchFeed()"):f.index("private func fetchMobileFeed(")]
-has(fetch.count("signals.putBack(prefer)") == 2 and fetch.index("signals.take()") > fetch.index("fetchMobileFeed("), "没拉到要放回来；手机端给了内容时不取走")
+fetch = f[f.index("func fetchFeed()"):f.index("func digg(")]
+has(fetch.count("signals.putBack(prefer)") == 2, "没拉到要放回来")
 has('refreshIndex <= 1 || refresh ? "0" : "2"' in fetch and "private var refreshIndex = 0" in f, "第一页和主动刷新 pull_type=0，序号从 1 开始")
-has("/aweme/v1/web/play/progress/" in f and "item_duration: total, item_progress: at" in f, "划走时报进度")
+has("play/progress" not in f + w, "不多发写请求：看到哪里不单独上报")
 has("DYWatchSignals.shared.tick(id, time)" in x[x.index("enum DDNowPlaying"):][:900], "播放位置接上")
 has(re.search(r"func noteSavedPlayback\(completed: Bool\) \{\n\s+if completed \{ DYWatchSignals.shared.finish\(id\) \}\n\s+guard", sv) and sv.count("noteSavedPlayback(completed: true)") == 3, "三种播完都算看完")
 has("if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }" in x, "点赞接上")

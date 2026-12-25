@@ -188,6 +188,7 @@ struct DouDuoApp: App {
         DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
         DYLaunchMute.apply()
         DYLaunchAutoNext.apply()
+        DYWatchReportStatus.dropMobileFeed()
         // 后台网页不许登出 + 登录被清掉时提示
         Task { @MainActor in
             DYLogoutBlock.prepare()
