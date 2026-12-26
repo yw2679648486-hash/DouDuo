@@ -129,7 +129,9 @@ private extension Double {
         feed = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
         # Use exactly the production decoder and response validation method.
         page = next(line for line in source.splitlines() if line.startswith('private struct DYListPage:'))
-        method = source[source.index('    private func list('):source.index('    func selfSecUid()')].replace('private func list', 'func list')
+        method = source[source.index('    private func list('):source.index('    /// 写操作回 8 也一样')].replace('private func list', 'func list')
+        login = (ROOT / 'DouDuo/DYLoginCheck.swift').read_text(encoding='utf-8')
+        replies = login[login.index('struct DYNoLogin:'):login.index('/// 账号资料接口明确说')] + login[login.index('struct DYNotAllowed:'):login.index('/// 账号资料接口的回答')]
         error = feed[feed.index('enum DYError:'):feed.index('// MARK: - 签名代理')]
         harness = r'''
 import Foundation
@@ -137,29 +139,37 @@ struct DYAweme: Decodable { let id: String }
 // list() 依赖的搜索节流与日志：最小桩，直接调用
 enum DYLiveModel { static func log(_ s: String) {} }
 enum DYSearchGate { static let loginRequiredMessage = "抖音未登录：搜索需要先登录，请在「我的」中登录后重试"; static func fetch(key: String, _ op: () async throws -> Data) async throws -> Data { try await op() } }
+enum DYLoginState { static var signedIn = false; static func hasSession() async -> Bool { signedIn } }
+@MainActor final class DYCheckLog { static let shared = DYCheckLog(); enum Kind { case operation }; enum Verdict { case limited }
+    func add(_ k: Kind, _ e: StaticString, http: Int?, code: Int?, _ r: Verdict) {} }
+__REPLIES__
 __PAGE__
 __ERROR__
-final class DouyinBridge {
+@MainActor final class DouyinBridge {
     static let searchJS = "search"
     var response = Data()
     func call(_ js: String, args: [String: Any]) async throws -> Data { response }
 __METHOD__
 }
 @main struct Verify {
-    static func main() async throws {
+    @MainActor static func main() async throws {
         let bridge = DouyinBridge()
-        for (code, message, expected) in [
-            (2483, "请先登录，再继续搜索吧", "抖音未登录"),
-            (8, "", "抖音未登录"),
-            (10001, "完成验证后重试", "完成验证后重试")
+        // 本机有登录信息时，搜索回 8 / 2483 只算这一次没放行，不说「未登录」
+        for (signedIn, code, message, expected) in [
+            (false, 2483, "请先登录，再继续搜索吧", "抖音未登录"),
+            (false, 8, "", "抖音未登录"),
+            (true, 2483, "请先登录，再继续搜索吧", "没放行「搜索」"),
+            (true, 8, "", "没放行「搜索」"),
+            (true, 10001, "完成验证后重试", "完成验证后重试")
         ] {
+            DYLoginState.signedIn = signedIn
             bridge.response = try JSONSerialization.data(withJSONObject: ["status": 200, "code": code,
                 "msg": message, "items": [], "cursor": "0", "hasMore": false])
             do {
                 _ = try await bridge.list("search", [:])
                 fatalError("API failure must not be presented as an empty result")
             } catch {
-                precondition(error.localizedDescription.contains(expected))
+                precondition(error.localizedDescription.contains(expected), error.localizedDescription)
             }
         }
         bridge.response = Data(#"{"status":200,"code":0,"items":[],"cursor":"0","hasMore":false}"#.utf8)
@@ -179,7 +189,7 @@ __METHOD__
     }
 }
 '''
-        harness = harness.replace('__PAGE__', page).replace('__ERROR__', error).replace('__METHOD__', method)
+        harness = harness.replace('__PAGE__', page).replace('__REPLIES__', replies).replace('__ERROR__', error).replace('__METHOD__', method)
         with tempfile.TemporaryDirectory(prefix='douduo-search-response-') as folder:
             folder = Path(folder)
             (folder / 'Verify.swift').write_text(harness)
