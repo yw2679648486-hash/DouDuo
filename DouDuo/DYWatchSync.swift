@@ -123,7 +123,9 @@ enum DYWatchHistorySync {
     }
 
     /// 用户做完了验证，或者重新登录了：停着的可以恢复，但照样要满 10 分钟
-    static func lift(_ uid: String? = DYAccountStore.shared.currentID) {
+    static func lift() { lift(DYAccountStore.shared.currentID) }
+
+    static func lift(_ uid: String?) {
         guard let uid, !uid.isEmpty else { return }
         var gate = DYHistoryGate.load(uid)
         guard gate.paused != nil else { return }
