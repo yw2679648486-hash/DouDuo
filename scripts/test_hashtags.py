@@ -13,6 +13,9 @@ class HashtagTests(unittest.TestCase):
         source = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
         model = source[source.index('struct DYAweme:'):source.index('/// 点赞/收藏的结果')]
         feed = source[source.index('@MainActor\nfinal class DYFeedModel'):source.index('private struct DYFeedHostFrameKey')]
+        # 推荐列表登记「怎么排进来的」要用到，取真实定义
+        stats = (ROOT / 'DouDuo/DYFeedStats.swift').read_text(encoding='utf-8')
+        shot = stats[stats.index('struct DYFeedShot:'):stats.index('/// 导出的文件：')]
         stubs = r'''
 @MainActor final class DouyinBridge {
     var calls = 0
@@ -117,7 +120,7 @@ private extension Double {
         with tempfile.TemporaryDirectory(prefix='douduo-hashtags-') as d:
             d = Path(d)
             test = d / 'Verify.swift'
-            test.write_text('import Foundation\nimport SwiftUI\nimport Combine\n' + model + stubs + feed + harness)
+            test.write_text('import Foundation\nimport SwiftUI\nimport Combine\n' + model + shot + stubs + feed + harness)
             subprocess.run(['swiftc', '-parse-as-library', '-module-cache-path', str(d/'modules'),
                 str(ROOT/'DouDuo/DYVideoFit.swift'),
                 str(ROOT/'DouDuo/DYHashtag.swift'), str(ROOT/'DouDuo/DYHashtagFilter.swift'),
