@@ -1973,7 +1973,17 @@ final class DYFeedModel: ObservableObject {
             planned = false
             pool = []
         }
+        // 固定竖屏比例会往后找竖屏内容。未入选的图文先留在候选池，不能被当成竖屏视频补位。
+        var heldAlbums: [DYAweme] = []
+        if let plan {
+            pool.removeAll { a in
+                guard !a.images.isEmpty, !plan.selectedPicture(a.id) else { return false }
+                heldAlbums.append(a)
+                return true
+            }
+        }
         let n = fill(maxN, relaxed: relaxed)
+        pool.append(contentsOf: heldAlbums)
         guard n > 0 else { return taken }
         let added = Array(items[start...])
         guard !landscapeOnlyActive else {
@@ -2272,6 +2282,7 @@ protocol DYFeedPlanner: AnyObject {
     func fetched(_ n: Int)
     /// 候选重新排：最前面 count 条是挑好的
     func arrange(_ pool: [DYAweme], after existing: [DYAweme], count: Int, allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme]
+    func selectedPicture(_ id: String) -> Bool
     /// 真排进列表了。how = 怎么排的；wideOnly = 横屏时只放横屏正在生效
     func placed(_ items: [DYAweme], how: DYFeedShot.Way, wideOnly: Bool)
     func unplaced(_ items: [DYAweme])

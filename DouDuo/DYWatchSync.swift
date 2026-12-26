@@ -50,7 +50,9 @@ extension DouyinBridge {
         let looked = item.isPicture && DYPicture.part(seconds: left.played, seen: left.pages, total: item.images.count) >= 0.9
         let done = left.finished || looked || (item.duration > 0 && left.position / item.duration >= 0.95)
         DYLocalFeed.shared.watched(item, played: left.played, finished: left.finished || looked, auto: left.auto, pages: max(left.pages, 1), feed: feed)
-        if done { DYShortMix.shared.interest(item, strong: false, auto: left.auto) }
+        // 本地相关候选也排除仅跳到末尾的记录。不上报额外事件，不改变服务器看到的完成标记。
+        let enough = item.isPicture || (item.duration > 0 && left.played / item.duration >= 0.8)
+        if done && enough && DYLocalFeed.shared.canSuggestRelated(item, auto: left.auto) { DYShortMix.shared.interest(item, strong: false, auto: left.auto) }
         return done
     }
 }

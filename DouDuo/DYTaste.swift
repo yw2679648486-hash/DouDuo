@@ -51,6 +51,8 @@ struct DYTaste: Codable, Equatable {
     private(set) var creators: [String: Creator] = [:]
     /// 每种长度最近看了几成
     private(set) var fractions: [[Double]] = DYTaste.usual
+    /// 旧版本的 fractions 混有连播记录。首次学视频时只重建比较基线，保留其余喜好。
+    private(set) var autoFractions: [[Double]]?
     /// 最近的图文看得多仔细（DYPicture.part）；nil = 还没看过图文
     private(set) var looks: [Double]?
     /// 「喜欢」「收藏」里的图文补学过没有：173 以前没分类型
@@ -88,18 +90,31 @@ struct DYTaste: Codable, Equatable {
         if a.isPicture { return look(a, played, pages: pages, auto: auto, tired: tired, now: now) }
         guard a.live == nil, a.isAd != true, a.images.isEmpty, a.duration > 0, played.isFinite, played >= 0.3 else { return nil }
         var part = min(played / a.duration, 2)
-        if finished { part = max(part, 1) }
+        // 结束标记只能补偿微小的计时误差。到达片尾但只记录到很少播放量时，不猜测意图。
+        if finished && part < 0.2 { return nil }
+        if finished && part >= 0.95 { part = max(part, 1) }
         let b = Self.bucket(a.duration)
-        let past = fractions[b]
+        if autoFractions?.count != Self.usual.count || fractions.count != Self.usual.count {
+            fractions = Self.usual
+            autoFractions = Self.usual
+        }
+        let past = auto ? (autoFractions?[b] ?? Self.usual[b]) : fractions[b]
         // 差不多的算平手：开着自动连播时条条都放完，那就谁也不加分
         let below = past.filter { $0 < part - 0.03 }.count
         let same = past.filter { abs($0 - part) <= 0.03 }.count
-        let r = 2 * (Double(below) + Double(same) / 2) / Double(max(past.count, 1)) - 1
-        fractions[b].append(part)
-        if fractions[b].count > 40 { fractions[b].removeFirst() }
+        let rank = 2 * (Double(below) + Double(same) / 2) / Double(max(past.count, 1)) - 1
+        // 短暂停留不足以推断偏好。主动点赞、收藏等行为仍由 act 独立处理。
+        let brief = !finished && played <= 4 && part <= 0.2
+        let r = brief ? min(0, rank) : rank
+        let next = Array((past + [part]).suffix(40))
+        if auto { autoFractions?[b] = next } else { fractions[b] = next }
         watched += 1
-        learn(a, r, weight: auto ? Self.autoWeight : 1, now: now, tired: tired && r < 0)
-        if r >= 0.7 { love(a, now) }
+        // 一次长看只是线索。随同类样本积累逐步恢复权重；主动操作仍走 act。
+        let seen = Self.typeKey(a).map { decayed($0, now).ln } ?? 0
+        let ramp = min(1, (part >= 1.8 && !auto ? 0.55 : 0.32) + 0.18 * seen)
+        let weight = (auto ? Self.autoWeight : 1) * (r > 0 ? ramp : 1)
+        learn(a, r, weight: weight, now: now, tired: tired && r < 0)
+        if !auto && r >= 0.7 && seen >= 1.5 { love(a, now) }
         return r
     }
 
@@ -110,13 +125,14 @@ struct DYTaste: Codable, Equatable {
         let below = past.filter { $0 < part - 0.03 }.count, same = past.filter { abs($0 - part) <= 0.03 }.count
         let rank = 2 * (Double(below) + Double(same) / 2) / Double(past.count) - 1
         let plain = max(-1, min(1, 2 * part - 1)), r = 0.7 * rank + 0.3 * plain
-        looks = Array((past + [part]).suffix(40))
+        if !auto { looks = Array((past + [part]).suffix(40)) }
         watched += 1
-        let w = auto ? Self.autoWeight : 1
+        // 自动翻页的浏览深度并非用户主动选择，不让它抬高手动浏览基线。
+        let w = auto ? 0.15 : 1.0
         learn(a, r, weight: w, now: now, tired: tired && r < 0, overall: 0)
         // 自动连播会把每张都翻完，不能当成爱看图文
         add(DYPicture.all, auto ? min(plain, 0.2) : plain, w, now: now, short: true)
-        if r >= 0.6 { love(a, now) }
+        if !auto && r >= 0.6 { love(a, now) }
         return r
     }
 
@@ -364,6 +380,16 @@ struct DYTaste: Codable, Equatable {
         let own = keys.filter { $0.hasPrefix("p:") && $0 != DYPicture.all }.map { value($0, guess, 4) }
         guard !own.isEmpty else { return guess }
         return own.reduce(0) { $0 + $1.v * ($1.n + 1) } / own.reduce(0) { $0 + $1.n + 1 }
+    }
+
+    // 只取具体内容、形式和话题的反馈。喜欢图文整体，不代表喜欢每种图。
+    func pictureMatch(_ a: DYAweme, now: Date) -> Double {
+        let keys = Self.categoryKeys(a).filter { $0.hasPrefix("p:") && $0 != DYPicture.all && $0 != "p:" + DYPicture.other }
+        let values = keys.map { liking(of: $0, now: now) }
+        let topics = Self.topicKeys(a).map { liking(of: $0, now: now) }
+        let subject = values.reduce(0, +) / Double(max(1, values.count))
+        let topic = topics.reduce(0, +) / Double(max(1, topics.count))
+        return max(-1, min(1, subject + 0.4 * topic))
     }
 
     /// 有多想看某一种图文，用来决定去搜什么
