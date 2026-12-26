@@ -392,7 +392,8 @@ extension DouyinBridge {
     """#
 
     private static func searchError(status: Int, code: Int?, msg: String?) -> Error? {
-        if code == 8 || code == 2483 || (msg ?? "").contains("未登录") { return DYError.bad(DYSearchGate.loginRequiredMessage) }
+        // 没有登录信息时 DYSearchGate 根本不会发；走到这里只是这次搜索没放行
+        if code == 8 || code == 2483 { return DYNotAllowed("搜索") }
         if status < 0 { return DYError.bad("搜索连接失败，请稍后重试") }
         if status != 200 { return DYError.blocked("HTTP \(status)") }
         if let code, code != 0 { return DYError.bad(msg.flatMap { $0.isEmpty ? nil : $0 } ?? "搜索暂不可用（\(code)）") }

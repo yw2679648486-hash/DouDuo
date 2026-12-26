@@ -63,7 +63,9 @@ enum DYPassportVerify {
         log("DDVERIFY phase=present")
         let result = await vc.start(on: top)
         switch result {
-        case .passed: log("DDVERIFY phase=passed")
+        case .passed:
+            log("DDVERIFY phase=passed")
+            DYWatchHistorySync.lift()
         case .cancelled: log("DDVERIFY phase=cancelled")
         case .failed: log("DDVERIFY phase=failed")
         }
@@ -269,6 +271,7 @@ enum DYCaptchaPage {
         DYPassportVerify.log("DDCAPTCHA phase=present reason=\(reason)")
         let ok = await vc.start(on: top)
         DYPassportVerify.log("DDCAPTCHA phase=\(ok ? "done" : "cancelled")")
+        if ok { DYWatchHistorySync.lift() }
         return ok
     }
 

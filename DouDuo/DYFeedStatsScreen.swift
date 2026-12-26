@@ -11,6 +11,7 @@ struct DYFeedStatsScreen: View {
     var body: some View {
         let list = weekOnly ? rows.filter { Double($0.t) / 1000 > Date().timeIntervalSince1970 - 7 * 86400 } : rows
         let web = list.filter { $0.e == "web" }, local = list.filter { $0.e == "local" }
+        let phone = list.filter { $0.e == "phone" }, tall = DYFeedSummary.compared(list)
         List {
             Section {
                 Picker("时间", selection: $weekOnly) {
@@ -27,6 +28,24 @@ struct DYFeedStatsScreen: View {
                     table([("抖音网页", web), ("本地推荐", local)])
                 } header: { Text("两种推荐比一比") } footer: {
                     Text("想比较的话，在「推荐来源」里两种各刷 100 条以上。开着自动连播时「看完」会偏高。")
+                }
+                if !phone.isEmpty {
+                    Section {
+                        table([("手机端匿名", phone)])
+                    } header: { Text(DYPhoneTrial.title) } footer: {
+                        Text("不带登录拿到的公开内容，单独算，不混进上面两种，也不影响喜好。")
+                    }
+                }
+                if !(tall.on.isEmpty && tall.off.isEmpty) {
+                    Section {
+                        table([("开着时", tall.on), ("关着时", tall.off)])
+                        LabeledContent("竖屏短视频占比 开 / 关", value: share(tall.on) + " / " + share(tall.off))
+                        let aside = [("70% 竖屏补的", tall.spare), ("启动缓存", tall.cache), ("改设置重排的", tall.remix)].filter { !$0.1.isEmpty }
+                        if !aside.isEmpty { table(aside.map { (name: $0.0, rows: $0.1) }) }
+                        if tall.other > 0 { LabeledContent("图文、直播等，没算进来", value: "\(tall.other) 条") }
+                    } header: { Text("优先竖屏短视频") } footer: {
+                        Text("只比本地推荐正常挑出来、你真看过的视频。竖屏短视频 = 竖着的、90 秒以内。175 以前的记录没有当时的情况，不算在内。")
+                    }
                 }
                 Section {
                     LabeledContent("抖音网页", value: hit(web))
@@ -76,7 +95,7 @@ struct DYFeedStatsScreen: View {
                     Button("清空统计", role: .destructive) { asking = true }
                         .accessibilityIdentifier("stats.clear")
                 } footer: {
-                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短，你看了多久、点没点赞，当时为什么挑中它，不感兴趣的原因和提问的回答，还有你对各种类型的喜好；没有标题、作者名和账号。")
+                    Text("统计只存在这台手机上，留最近 \(DYFeedStatsStore.keep) 条，不会自动发给任何人。导出的文件里有视频的分类、话题、长短，你看了多久、点没点赞，当时为什么挑中它、竖的横的、开着哪些推荐设置，不感兴趣的原因和提问的回答，还有你对各种类型的喜好；没有标题、作者名和账号。")
                 }
             }
         }
@@ -115,6 +134,10 @@ struct DYFeedStatsScreen: View {
                 ForEach(reasons, id: \.name) { reason in LabeledContent(reason.name, value: "\(reason.count) 次") }
             }
         }
+    }
+
+    private func share(_ rows: [DYFeedRow]) -> String {
+        DYFeedSummary.tallShort(rows).map { "\(Int(($0 * 100).rounded()))%" } ?? "-"
     }
 
     private func hit(_ rows: [DYFeedRow]) -> String {

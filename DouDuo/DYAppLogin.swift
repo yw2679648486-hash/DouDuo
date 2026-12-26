@@ -502,6 +502,8 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             Task { @MainActor in
                 if let me = try? await DouyinBridge.primary?.selfProfile() {
                     await DYAccountStore.shared.remember(me)
+                    // 重新登录过：观看历史同步要是因为验证停着，可以恢复了
+                    DYWatchHistorySync.lift(me.uid)
                 } else {
                     DYLiveModel.log("DDAPPLOGIN remember skipped: profile unavailable")
                 }

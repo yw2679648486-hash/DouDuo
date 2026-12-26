@@ -5,9 +5,9 @@ import Foundation
 struct DYFeedRow: Codable, Equatable {
     /// 开始记的时间（毫秒），也当编号用：同一条划回来再看，后写的那行算数
     var t: Int
-    /// 谁挑的：web 抖音网页 / local 本地推荐
+    /// 谁挑的：web 抖音网页 / local 本地推荐 / cache 启动缓存 / phone 手机端匿名实验
     var e: String
-    /// 从哪拿的：web / related / follow / creator / search（搜来的图文）
+    /// 从哪拿的：web / related / follow / creator / search（搜来的图文）/ cache（启动时本机缓存的）/ phone（手机端匿名实验）
     var o: String
     /// explore 没看过的类型 / near 相近的类型 / back 好久没推的类型 / retry 以前老划走、再试一次的
     var k: String?
@@ -51,6 +51,39 @@ struct DYFeedRow: Codable, Equatable {
     // 174 起
     /// 图文：[看了几张, 一共几张]；视频没有。图文的 c 是 [大类, 归哪种, 另一个标签]
     var i: [Int]?
+    // 175 起
+    /// 排进列表那一刻的情况；之前的记录没有
+    var ks: DYFeedShot?
+}
+
+/// 一条推荐排进列表那一刻记下的：等划走再去看设置，可能已经改过了
+struct DYFeedShot: Codable, Equatable {
+    /// 怎么排进来的
+    enum Way: String, Codable {
+        /// 按分数正常挑中 / 固定 70% 竖屏时从后备里补的 / 启动时本机缓存的 / 改了设置重排的 / 网页推荐照原序 / 手机端匿名实验
+        case pick, spare, cache, remix, web, phone
+    }
+    var w: Way
+    /// 画面：tall 竖 / wide 横 / near 差不多方 / none 不知道尺寸
+    var g: String
+    /// 原始时长（毫秒），不知道是 0
+    var d: Int
+    /// 是普通视频（不是图文、广告、直播）
+    var n: Bool
+    /// 实际加的竖屏短视频分
+    var b = 0.0
+    /// explore / near / back / retry，正常挑中没有
+    var k: String?
+    /// 优先竖屏短视频开着没 / 短视频优先几成 / 固定 70% 竖屏 / 横屏时只放横屏正在生效
+    var o: Bool
+    var m: Int
+    var q: Bool
+    var l: Bool
+    var v: Int
+
+    /// 能拿来比较的普通视频：尺寸、时长都知道
+    var usable: Bool { n && g != "none" && d > 0 }
+    var isTallShort: Bool { usable && g == "tall" && d <= 90_000 }
 }
 
 /// 导出的文件：每条记录 + 当时的设置和喜好，光看文件就能分析
@@ -136,6 +169,34 @@ struct DYFeedSummary: Equatable {
         return n.map { (name: $0.key, count: $0.value) }.sorted { ($1.count, $0.name) < ($0.count, $1.name) }
     }
 
+    /// 「优先竖屏短视频」开和关比一比。只比本地推荐里正常挑中、真看过、尺寸和时长都知道的普通视频；其余分开放
+    struct Compared: Equatable {
+        var off: [DYFeedRow] = [], on: [DYFeedRow] = []
+        /// 70% 竖屏后备、启动缓存、改设置重排的
+        var spare: [DYFeedRow] = [], cache: [DYFeedRow] = [], remix: [DYFeedRow] = []
+        /// 正常挑中，但是图文、广告、直播，或者尺寸、时长不全
+        var other = 0
+    }
+    static func compared(_ rows: [DYFeedRow]) -> Compared {
+        var out = Compared()
+        for x in rows {
+            guard let s = x.ks, x.p > 0 || x.a.contains("dislike") else { continue }
+            switch s.w {
+            case .pick: if !s.usable { out.other += 1 } else if s.o { out.on.append(x) } else { out.off.append(x) }
+            case .spare: out.spare.append(x)
+            case .cache: out.cache.append(x)
+            case .remix: out.remix.append(x)
+            case .web, .phone: break
+            }
+        }
+        return out
+    }
+    /// 竖屏短视频占几成
+    static func tallShort(_ rows: [DYFeedRow]) -> Double? {
+        let list = rows.compactMap(\.ks).filter(\.usable)
+        return list.isEmpty ? nil : Double(list.filter(\.isTallShort).count) / Double(list.count)
+    }
+
     /// 随便拿一条喜欢的和一条不喜欢的，喜欢的那条分数更高的机会：0.5 = 瞎猜，1 = 全猜对。太少的时候不算
     static func hitRate(_ rows: [DYFeedRow], least: Int = 15) -> Double? {
         let list: [(s: Double, good: Bool)] = rows.compactMap { x in
@@ -166,7 +227,9 @@ final class DYFeedStatsStore: @unchecked Sendable {
     static let keep = 3000
     static let maxBytes = 5_000_000
     static let notes = [
-        "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐", "o": "来源 web/related/follow/creator/search", "i": "图文：看了几张, 共几张；这时 c 是大类, 归哪种, 另一个标签", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
+        "t": "时间毫秒", "e": "web 抖音网页 / local 本地推荐 / cache 启动缓存 / phone 手机端匿名实验", "o": "来源 web/related/follow/creator/search/cache/phone",
+        "ks": "排进列表那一刻：w 方式 pick 正常挑中/spare 70% 竖屏后备/cache 启动缓存/remix 改设置重排/web 网页原序/phone 手机端匿名；g 画面 tall 竖/wide 横/near 近方/none 未知；d 时长毫秒；n 普通视频；b 实际加的竖屏短视频分；k 探索类别；o 优先竖屏短视频；m 短视频优先几成；q 固定 70% 竖屏；l 横屏限定；v 规则版本。没有 ks 的是 174 以前的，画面方向和时长只能估个大概",
+         "i": "图文：看了几张, 共几张；这时 c 是大类, 归哪种, 另一个标签", "k": "explore 没看过 / near 相近 / back 好久没推 / retry 划走过再试",
         "c": "分类，大到小", "h": "话题", "u": "作者代号", "d": "时长秒", "p": "看了几秒", "f": "放到过结尾", "r": "和差不多长的比看得多还是少 -1…1", "s": "看之前猜的喜好分",
         "a": "动作；asked 问过，good/soso/bad 是回答", "b": "不感兴趣的原因", "j": "这类推得 -2 太多 … 0 刚好 … 2 想多看很多", "m": "短视频优先几成", "x": "自动连播切走的", "v": "打分规则第几版", "w": "挑中时的分：喜好, 质量, 长短, 好久没出现, 相近, 重复扣分", "q": "相关视频照着哪类找的，old 开头是以前喜欢的",
         "g": "同小类隔了几条，-1 三十条内没有", "l": "当时候选里各大类几条", "n": "看了几次", "y": "点赞 log10, 发布天数, 竖屏", "z": "自动连播开着"]

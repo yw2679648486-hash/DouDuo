@@ -35,7 +35,7 @@ enum DYShortMixLevel: String, CaseIterable, Identifiable {
     }
     /// 用本地推荐时，同一个设置管短视频要优先多少
     var localDetail: String {
-        self == .off ? "长短一样对待，只看喜好" : "1 分半以内的加分，3 分钟以上的减分"
+        self == .off ? "长短一样对待，只看喜好（「优先竖屏短视频」另算）" : "1 分半以内的加分，3 分钟以上的减分，不分横竖"
     }
 }
 
@@ -134,7 +134,8 @@ final class DYShortMix {
     /// 照着别的视频找来的，光看完不再接着找，不然会越刷越窄。
     /// auto：自动连播放完的，排在自己选着看完的后面
     func interest(_ item: DYAweme?, strong isStrong: Bool, auto: Bool = false) {
-        guard let item, !usedSeeds.contains(item.id) else { return }
+        // 手机端匿名实验放的，不拿去找相关的
+        guard let item, !item.isTrial, !usedSeeds.contains(item.id) else { return }
         if Self.isPicture(item) {
             guard DYPictureMix.current != .off, pictureMisses < 3 else { return }
             pictureSeeds.insert(item.id)

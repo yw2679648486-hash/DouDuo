@@ -64,7 +64,7 @@ extension DouyinBridge {
                                           "maxTime": String(cursor.maxTime),
                                           "minTime": String(cursor.minTime)])
         let p = try JSONDecoder().decode(DYRelationPage.self, from: d)
-        if p.code == 8 || (p.msg ?? "").contains("未登录") { throw DYError.bad("抖音未登录：右上「我的」→ 登录") }
+        if p.code == 8 || p.code == 2483 { throw await Self.notAllowed("读取关注和粉丝", http: p.status, code: p.code) }
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
         // 翻页游标按接口实测口径（模拟器真机探针，2026-11）：
         // - 粉丝：服务端把 offset 当只读回显（第二页起就归 0），只有 max_time 递减有效 → 用 max_time 翻

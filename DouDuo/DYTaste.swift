@@ -63,6 +63,8 @@ struct DYTaste: Codable, Equatable {
     private(set) var loved: [Loved]?
     /// 键和 stats 一样；nil = 173 以前的记录
     private(set) var wants: [String: Want]?
+    /// 最近点过「不感兴趣」的类型、话题、作者和时间：只用来不给「优先竖屏短视频」的加分，不影响能不能推。175 起
+    private(set) var turned: [String: TimeInterval]?
 
     /// 还不了解这个人时，各种长度的视频一般看几成
     private static let usual: [[Double]] = [
@@ -121,7 +123,12 @@ struct DYTaste: Codable, Equatable {
     mutating func act(_ a: DYAweme, _ action: Action, now: Date = Date()) {
         guard a.live == nil else { return }
         learn(a, action.value, now: now)
-        if action.value > 1 { remember(a); love(a, now) }
+        if action.value > 1 {
+            remember(a); love(a, now)
+            // 又喜欢上了：之前那次「不感兴趣」不再算
+            for k in Self.matchKeys(a) { turned?[k] = nil }
+        }
+        if action == .dislike { turnAway([Self.typeKey(a) ?? "", Self.creatorKey(a) ?? ""] + (Self.typeKey(a) == nil ? Self.topicKeys(a) : []), now) }
     }
 
     /// 不感兴趣，还说了是哪些：只扣选中的，别的不受牵连。没选就整条都扣
@@ -130,6 +137,12 @@ struct DYTaste: Codable, Equatable {
         guard !reasons.isEmpty else { return act(a, .dislike, now: now) }
         let bad = Action.dislike.value, types = Self.categoryKeys(a)
         for r in reasons {
+            switch r.kind {
+            case .type, .topic: turnAway([r.key], now)
+            case .often: turnAway([Self.typeKey(a) ?? ""], now)
+            case .author, .poor: turnAway([Self.creatorKey(a) ?? ""], now)
+            case .long, .once: break
+            }
             switch r.kind {
             case .type:
                 // 选了大类，这条视频的小类也算进去
@@ -146,6 +159,24 @@ struct DYTaste: Codable, Equatable {
             case .once: break
             }
         }
+    }
+
+    /// 一次「不感兴趣」管 14 天，到期就恢复，免得点一次就永远压着整类
+    static let turnedKeep: TimeInterval = 14 * 86400
+
+    private mutating func turnAway(_ keys: [String], _ now: Date) {
+        var all = turned ?? [:]
+        for k in keys where !k.isEmpty { all[k] = now.timeIntervalSince1970 }
+        if all.count > 80 { all = Dictionary(uniqueKeysWithValues: all.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(80).map { ($0.key, $0.value) }) }
+        turned = all.isEmpty ? nil : all
+    }
+
+    private static func matchKeys(_ a: DYAweme) -> [String] { categoryKeys(a) + topicKeys(a) + [creatorKey(a)].compactMap { $0 } }
+
+    /// 最近对这一类、这个话题或这个作者点过「不感兴趣」
+    func turnedAway(_ a: DYAweme, now: Date = Date()) -> Bool {
+        guard let turned, !turned.isEmpty else { return false }
+        return Self.matchKeys(a).contains { k in turned[k].map { now.timeIntervalSince1970 - $0 < Self.turnedKeep } ?? false }
     }
 
     // MARK: 想多看 / 少看
@@ -174,6 +205,7 @@ struct DYTaste: Codable, Equatable {
     /// 反悔了：不再特意多推少推，扣的分也还回来
     mutating func forgive(_ key: String, now: Date = Date()) {
         wants?[key] = nil
+        turned?[key] = nil
         if liking(of: key, now: now) < 0 { stats[key] = nil }
     }
 

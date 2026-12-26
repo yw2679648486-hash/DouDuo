@@ -102,6 +102,13 @@ func ddWrite(_ s: String) {
         return Data(raw.utf8)
     }
 
+    /// 本机有没有登录：没有才说「未登录」，有就只解释这一次
+    static var hasSession = false
+    static func explain(_ r: DYActionResult, _ what: String) async -> DYActionResult {
+        guard case .notLoggedIn = r, hasSession else { return r }
+        return .failed("抖音没放行「\(what)」")
+    }
+
 """ + digg_method + r"""
 }
 

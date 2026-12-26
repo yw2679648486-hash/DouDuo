@@ -21,11 +21,12 @@ struct DYWorkMetadataText: View {
             if let text = DYPublicationRegion.metadata(item.metadataText(), place: place, resolved: stored != nil || cached != nil) {
                 Text(text).accessibilityIdentifier("douyin.video.metadata")
             }
+            if item.isTrial { Text("手机端匿名内容").accessibilityIdentifier("douyin.video.phoneTrial") }
         }
         .task(id: Key(id: item.id, active: active,
                       city: item.publicationCityCode, country: item.publicationCountry)) {
             // Lazy-mounted neighbouring pages prepare their metadata before becoming current.
-            guard place == nil else { return }
+            guard place == nil, !item.isTrial else { return }
             let result = await DYPublicationRegionClient.shared.lookup(item.id)
             guard !Task.isCancelled else { return }
             recovered = (item.id, result.city, result.country)

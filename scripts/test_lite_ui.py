@@ -116,7 +116,9 @@ class LiteUI(unittest.TestCase):
         off = player[player.index("if offlineLibrary {\n                let id = playback.items[i].id"):]
         self.assertLess(off.index("return"), off.index("watch.play("))
         self.assertIn("await DYWatchHistorySync.pullIfNeeded(bridge)", HOST)
-        self.assertIn("DYAccountStore.shared.currentID == uid else { return }", SYNC, "拉到一半换号就作废")
+        gate = read("DYHistoryGate.swift")
+        self.assertIn("guard account() == uid, await session() == me else {", gate, "拉到一半换号就作废")
+        self.assertIn("await bridge.historyPage($0)", SYNC, "要分清没成功和要验证，不走普通列表")
 
     def test_account_switch_drops_old_content(self):
         body = HOST[HOST.index("func reloadRecommendationsAfterLogin()"):][:1700]
@@ -139,8 +141,9 @@ class LiteUI(unittest.TestCase):
         for p in sorted((ROOT / "DouDuo").rglob("*.swift")):
             s = p.read_text(encoding="utf-8")
             if re.search(r"https://[a-z0-9.-]*(snssdk|amemv)\.com", s):
-                self.assertEqual(p.name, "DYPublicationRegionClient.swift", "只有查地区那一处能连，而且不带登录")
-                self.assertNotIn("DYNativeCookies", s)
+                self.assertIn(p.name, ("DYPublicationRegionClient.swift", "DYPhoneClient.swift"), "只有查地区和匿名实验能连，而且不带登录")
+                for login in ("DYNativeCookies", "DYCookieJar", "DYNativeTicket", "WKWebsiteDataStore", "HTTPCookieStorage", "DYLoginState", "DouyinBridge", "sessionid", "device_id", "iid="):
+                    self.assertNotIn(login, s, p.name)
                 self.assertNotIn('"Cookie"', s)
                 self.assertIn("configuration.httpCookieStorage = nil", s)
             for gone in ("DYMobileFeed", "DYRecommendSource", "feedSourceChanged"):

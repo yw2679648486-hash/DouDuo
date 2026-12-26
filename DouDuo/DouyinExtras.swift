@@ -128,9 +128,8 @@ extension DouyinBridge {
             d = try await call(js, args: args)
         }
         let p = try JSONDecoder().decode(DYListPage.self, from: d)
-        if p.code == 8 || p.code == 2483 || (p.msg ?? "").contains("未登录") || (p.msg ?? "").contains("请先登录") {
-            throw DYError.bad(js == Self.searchJS ? DYSearchGate.loginRequiredMessage : "抖音未登录：请在「我的」中登录后重试")
-        }
+        // 8、2483 只说明这一次没放行；登录到底失没失效只看账号资料（DYLoginCheck）
+        if p.code == 8 || p.code == 2483 { throw await Self.notAllowed(js == Self.searchJS ? "搜索" : "读取列表", http: p.status, code: p.code) }
         if js == Self.searchJS, p.status < 0 {
             throw DYError.bad(p.status == -2 || p.status == -3 ? "搜索请求超时，请稍后重试" : "搜索连接失败，请稍后重试")
         }
@@ -143,6 +142,19 @@ extension DouyinBridge {
         return (p.items, p.cursor, p.hasMore)
     }
 
+    /// 抖音没放行某个操作：本机没登录就说没登录，有登录就只解释这一次。不弹窗、不清登录
+    static func notAllowed(_ what: String, http: Int? = nil, code: Int?) async -> Error {
+        guard await DYLoginState.hasSession() else { return DYNoLogin() }
+        DYCheckLog.shared.add(.operation, "limited", http: http, code: code, .limited)
+        return DYNotAllowed(what)
+    }
+
+    /// 写操作回 8 也一样：本机有登录时照实说这次没放行，不说「未登录」
+    static func explain(_ r: DYActionResult, _ what: String) async -> DYActionResult {
+        guard case .notLoggedIn = r, let limited = await notAllowed(what, code: 8) as? DYNotAllowed else { return r }
+        return .failed(limited.localizedDescription)
+    }
+
     func selfSecUid() async throws -> String {
         if let s = selfSecCache { return s }
         let u = try await selfProfile()
@@ -150,18 +162,32 @@ extension DouyinBridge {
         return u.secUid
     }
 
-    func selfProfile() async throws -> DYUser {
-        let d = try await call(Self.selfJS, args: [:])
-        let r = try JSONDecoder().decode(DYUserResp.self, from: d)
-        if let u = r.user, !u.secUid.isEmpty { return u }
+    /// 自己的资料。同时来读的共用一次请求，登录失没失效也在 DYLoginCheck 里统一判断
+    func selfProfile() async throws -> DYUser { try await DYLoginCheck.shared.profile { await self.askProfile() } }
+
+    func askProfile() async -> DYProfileReply {
+        guard let d = try? await call(Self.selfJS, args: [:]), let r = try? JSONDecoder().decode(DYUserResp.self, from: d) else {
+            return .unsure(DYError.bad("读取账号资料超时或网络不通，请稍后重试"), http: nil, code: nil)
+        }
+        if let u = r.user, !u.secUid.isEmpty { return .user(u, http: r.status, code: r.code) }
         // 只有抖音明确回了「未登录」才说未登录：以前超时 / 断网 / 403 / 风控空包也报「抖音未登录」
         // 「我的」据此自动弹登录页、评论恢复页判成登录作废——隔天冷启动网络一慢，用户就以为每天都被退出了
-        if r.status < 0 { throw DYError.bad("读取账号资料超时或网络不通，请稍后重试") }
-        guard r.status == 200 else { throw DYError.blocked("HTTP \(r.status)") }
-        // 真未登录时抖音回 status_code 8 /「用户未登录」；既没错误码也没提示 = 被拦 / 空包，不是未登录
-        if let m = r.msg, !m.isEmpty { throw DYError.bad(m) }
-        if r.code == 8 { throw DYError.bad("抖音未登录") }
-        throw DYError.blocked(r.code.map { "资料接口 code=\($0)" } ?? "资料接口返回为空")
+        if r.status < 0 { return .unsure(DYError.bad("读取账号资料超时或网络不通，请稍后重试"), http: r.status, code: r.code) }
+        guard r.status == 200 else { return .unsure(DYError.blocked("HTTP \(r.status)"), http: r.status, code: r.code) }
+        // 真未登录时抖音回 status_code 8。只认这个码，不看提示文字；没错误码 = 被拦 / 空包，不是未登录
+        if let code = r.code, code == 8 { return .signedOut(http: r.status, code: code) }
+        if let m = r.msg, !m.isEmpty { return .unsure(DYError.bad(m), http: r.status, code: r.code) }
+        return .unsure(DYError.blocked(r.code.map { "资料接口 code=\($0)" } ?? "资料接口返回为空"), http: r.status, code: r.code)
+    }
+
+    /// 观看历史一页，给后台同步用：要分清是没成功还是要验证，不能像列表那样把错误当成「没有内容」。只发一次，不重试
+    func historyPage(_ cursor: String) async -> DYHistoryGate.Reply {
+        struct Page: Decodable { let status: Int; let code: Int?; let items: [DYAweme]; let cursor: String; let hasMore: Bool; let verify: Bool }
+        guard let d = try? await call(Self.historySyncJS, args: ["cursor": cursor], attempts: 1, fallback: false),
+              let p = try? JSONDecoder().decode(Page.self, from: d) else { return .failed(http: nil, code: nil) }
+        if p.verify || p.status == 403 { return .limited(http: p.status, code: p.code) }
+        guard p.status == 200, p.code == 0 else { return .failed(http: p.status, code: p.code) }
+        return .page(p.items, cursor: p.cursor, hasMore: p.hasMore, http: p.status)
     }
 
     func userProfile(_ sec: String) async throws -> DYUser {
@@ -205,7 +231,7 @@ extension DouyinBridge {
         // 只查本地 cookie 的 sessionid：以前先打一次 selfProfile，关注页首屏白等 0.3~1 秒。
         if cursor == "0" {
             let logged = await DYLoginState.hasSession()
-            if !logged { throw DYError.bad("抖音未登录：请在「我的」中登录后重试") }
+            if !logged { throw DYNoLogin() }
         }
         let r = try await list(Self.followJS, ["cursor": cursor])
         #if DEBUG
@@ -568,7 +594,7 @@ extension DouyinBridge {
         let d = try await call(Self.deleteCommentJS, args: ["cid": cid], attempts: 1)
         let r = try JSONDecoder().decode(DYPublishResp.self, from: d)
         DYLiveModel.log("DDSEND comment-delete status=\(r.status) code=\(r.code.map(String.init) ?? "nil") msg=\(r.msg ?? "-")")
-        return Self.manageResult(DYManageResp(status: r.status, statusCode: r.code, msg: r.msg))
+        return await Self.explain(Self.manageResult(DYManageResp(status: r.status, statusCode: r.code, msg: r.msg)), "删除评论")
     }
 
     /// 发视频弹幕（offset 秒 = 出现在视频的哪个时间点）
@@ -576,7 +602,7 @@ extension DouyinBridge {
         let d = try await call(Self.danmakuPostJS, args: ["id": awemeID, "text": text, "offset": String(Int(max(0, offset) * 1000))], attempts: 1)
         let r = try JSONDecoder().decode(DYPublishResp.self, from: d)
         DYLiveModel.log("DDSEND danmaku status=\(r.status) code=\(r.code ?? -1) msg=\(r.msg ?? "-") id=\(r.danmakuID ?? "-")")
-        if r.code == 8 { throw DYError.bad("抖音未登录") }
+        if r.code == 8 { throw await Self.notAllowed("发弹幕", http: r.status, code: 8) }
         guard r.status == 200, (r.code ?? 0) == 0 else {
             throw DYError.bad(r.msg?.isEmpty == false ? r.msg! : "发送失败（HTTP \(r.status) / \(r.code ?? -1)）")
         }
@@ -740,6 +766,16 @@ extension DouyinBridge {
     const r = await req('GET', '/aweme/v1/web/history/read/?' + q({ max_cursor: cursor, count: '20' }));
     const d = parse(r.t) || {};
     return pack(r, d, d.aweme_list, d.max_cursor, d.has_more);
+    """#
+
+    /// 后台同步用的同一个接口：另外说清楚是不是要求验证
+    static let historySyncJS = listTail + #"""
+    const r = await req('GET', '/aweme/v1/web/history/read/?' + q({ max_cursor: cursor, count: '20' }));
+    const d = parse(r.t), list = d && Array.isArray(d.aweme_list);
+    const nil_ = d && d.search_nil_info && d.search_nil_info.search_nil_type;
+    return JSON.stringify(Object.assign(JSON.parse(pack(r, d || {}, list ? d.aweme_list : [], d && d.max_cursor, d && d.has_more)), {
+      code: d && (list || d.status_code !== 0) && typeof d.status_code === 'number' ? d.status_code : null, msg: null,
+      verify: /x-vc-bdturing-parameters|x-tt-verify-passport-decision/i.test(r.h || '') || nil_ === 'verify_check' }));
     """#
 
     static let laterJS = listTail + #"""
@@ -1995,7 +2031,7 @@ final class DYLikeSyncCenter: ObservableObject {
     var hasPendingAdds: Bool { !state.activePendingAdds().isEmpty }
 
     func record(id: String, item: DYAweme?, liked: Bool) {
-        if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }
+        if liked { DYWatchSignals.shared.like(id, author: item?.isTrial == true ? nil : item?.author.uid) }
         if liked { DYShortMix.shared.interest(item, strong: true) }
         if liked { DYLocalFeed.shared.act(item, .like) }
         state.record(id: id, item: item, liked: liked)
@@ -2630,6 +2666,19 @@ struct DYMineScreen: View {
         if showLoginAfter { try? await Task.sleep(for: .milliseconds(400)); showLogin = true }
     }
 
+    /// 抖音说了一次没登录：等统一的复查出结果，通过了就把资料补上，真失效了再说
+    private func afterRecheck() async {
+        switch await DYLoginCheck.shared.settled() {
+        case .ok:
+            guard let u = try? await bridge.selfProfile() else { return }
+            user = u; userErr = nil
+            Self.cachedUser = u
+            bridge.selfSecCache = u.secUid
+        case .expired: if user == nil { userErr = "核对了两次，抖音都说这次登录已经失效，重新登录后就能用" }
+        default: if user == nil { userErr = "还没核对清楚登录状态，过一会儿再打开这里看看" }
+        }
+    }
+
     private func loadSelf() async {
         #if DEBUG
         // UI 测试：假的已登录资料，用来检查「我的」页头布局（不读真账号）
@@ -2652,7 +2701,8 @@ struct DYMineScreen: View {
             await DYAccountStore.shared.remember(u)   // 登录过的账号存起来，之后可直接切换
         } catch {
             // 有缓存资料时网络抖一下不顶掉页面
-            if user == nil { userErr = error.localizedDescription }
+            if user == nil { userErr = error is DYNoLogin ? "还没登录抖音" : error.localizedDescription }
+            if error is DYSignedOutReply { await afterRecheck() }
             DYLiveModel.log("DDMINE self err " + error.localizedDescription)
         }
         // 同一账号再进来：列表沿用缓存（不清空、不重拉），只有换了账号才重建
@@ -2805,13 +2855,8 @@ struct DYMineScreen: View {
                 DYLiveModel.log("DDAPPLOGIN auto-show (no sessionid)")
                 showLogin = true
             }
+            // 登录信息还在但抖音说没登录：不在这里弹登录页，隔半分钟核对两次都不行才由 DYSessionLostAlert 提示
             await loadSelf()
-            // cookie 还在但会话已失效（抖音侧退出 / 过期）：资料接口说未登录，也弹
-            if user == nil, !autoLoginShown, userErr?.contains("未登录") == true {
-                autoLoginShown = true
-                DYLiveModel.log("DDAPPLOGIN auto-show (profile 未登录)")
-                showLogin = true
-            }
         }
         .sheet(isPresented: $showLogin, onDismiss: {
             // 网页登录组件把登录态写进共享 cookie：签名页重载后再读一次资料
@@ -3082,9 +3127,18 @@ struct DYMineScreen: View {
                          onFollowing: { relations = DYRelationsTarget(kind: .following, user: u) },
                          onFollowers: { relations = DYRelationsTarget(kind: .followers, user: u) },
                          onAccounts: { showAccounts = true })
+            let state = DYLoginCheck.shared.state
+            if state == .restored || state == .checking || state == .expired {
+                HStack(spacing: 10) {
+                    Text("登录状态：" + state.title).font(.footnote).foregroundStyle(.secondary)
+                    if state == .expired { Button("重新登录") { showLogin = true }.font(.footnote) }
+                }
+                .padding(.top, 8)
+                .accessibilityIdentifier("douyin.mine.loginState")
+            }
         } else if let e = userErr {
             VStack(spacing: 10) {
-                Text(e.contains("未登录") ? "还没登录抖音" : e).foregroundStyle(Color.primary.opacity(0.8)).font(.subheadline)
+                Text(e).multilineTextAlignment(.center).foregroundStyle(Color.primary.opacity(0.8)).font(.subheadline)
                 Button("去登录") { showLogin = true }.buttonStyle(.borderedProminent).tint(.pink)
                     .accessibilityIdentifier("douyin.mine.login")
             }

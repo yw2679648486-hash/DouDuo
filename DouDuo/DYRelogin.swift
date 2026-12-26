@@ -72,13 +72,21 @@ private struct DYCommentRecoveryScreen: View {
                     DYLiveModel.log("DDSESSION comment recovery: sessionid gone")
                     return
                 }
-                // 但抖音已把这次登录作废（读自己资料返回「用户未登录」）。实际问一次服务器再下结论。
+                // 本机还有登录信息，但抖音可能已把它作废。问账号资料；说一次没登录不算，等 DYLoginCheck 隔半分钟复查完再下结论。
                 do {
                     _ = try await bridge.selfProfile()
-                } catch where Self.saysLoggedOut(error) {
-                    sessionGone = true
-                    message = "抖音把这次登录作废了：本机还留着登录记录，但抖音那边已是未登录，所以评论发不出去。点「重新登录」登录后再发，草稿还在，不会自动重发。"
-                    DYLiveModel.log("DDSESSION comment recovery: server says logged out (cookie present)")
+                } catch is DYSignedOutReply {
+                    message = "抖音这次说没登录，正在等半分钟后再核对一次。登录和草稿都还在，先不用重新登录。"
+                    let state = await DYLoginCheck.shared.settled()
+                    guard !Task.isCancelled else { return }
+                    if state == .expired {
+                        sessionGone = true
+                        message = "抖音把这次登录作废了：隔半分钟核对了两次都说没登录，所以评论发不出去。点「重新登录」登录后再发，草稿还在，不会自动重发。"
+                        DYLiveModel.log("DDSESSION comment recovery: server says logged out twice")
+                    } else {
+                        message = state == .ok ? "复查通过，登录没有问题，只是这次评论被拦下了。可先打开网页版看看有没有验证提示，或歇几分钟再发。"
+                            : "没核对清楚登录状态。登录和草稿都保留着，可先打开网页版看看，或过一会儿再试。"
+                    }
                 } catch {
                     DYLiveModel.log("DDSESSION comment recovery: profile check inconclusive")
                 }
@@ -110,12 +118,6 @@ private struct DYCommentRecoveryScreen: View {
             DYAppLoginScreen()
         }
 
-    }
-
-    /// 只认抖音明确说「未登录」；网络错、超时不算，免得误报掉线
-    static func saysLoggedOut(_ error: Error) -> Bool {
-        let text = error.localizedDescription
-        return text.contains("未登录") || text.contains("登录已失效") || text.contains("请先登录")
     }
 
     @MainActor private func verify() async {

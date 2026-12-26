@@ -68,12 +68,16 @@ final class DYSessionWatch: NSObject, WKHTTPCookieStoreObserver {
             // 后面的 isLoss 永远不成立，Keychain 快照也就没人去用。记录里还有当前账号时在这里自愈一次。
             if Self.shouldRestoreAtLaunch(session: initial, hasCurrentAccount: DYAccountStore.shared.currentID != nil) {
                 DYLiveModel.log("DDSESSION launch without sessionid → try keychain restore")
+                DYLoginCheck.shared.noteLost(restorable: true)
                 if await DYAccountStore.shared.restoreCurrentIfPossible() {
                     last = .some(await DYLoginState.sessionValue())
                     DYNativeCookies.invalidate()
                     DYAccountStore.sessionDidChange()
                     DouyinBridge.primary?.reload()
-                    DYLiveModel.log("DDSESSION restored at launch, no prompt")
+                    DYLiveModel.log("DDSESSION restored at launch, verifying")
+                    await verifyRestored()
+                } else {
+                    lost()
                 }
             }
         }
@@ -88,21 +92,45 @@ final class DYSessionWatch: NSObject, WKHTTPCookieStoreObserver {
         Task { @MainActor in await self.check() }
     }
 
+    /// 写回来的登录信息可能早就作废了：先算「待核验」，读到原来那个账号的资料才算恢复
+    private func verifyRestored() async {
+        await DYLoginCheck.shared.restored(account: DYAccountStore.shared.currentID) {
+            guard let bridge = DouyinBridge.primary else { return .unsure(DYError.notReady, http: nil, code: nil) }
+            return await bridge.askProfile()
+        }
+    }
+
+    /// 恢复不了：提示去登录。启动时界面可能还没好，先记着，等界面挂上再弹
+    private(set) var pendingLost = false
+    private func lost() {
+        DYLoginCheck.shared.noteLost(restorable: false)
+        pendingLost = true
+        NotificationCenter.default.post(name: .dySessionLost, object: nil)
+    }
+    func takePendingLost() -> Bool {
+        defer { pendingLost = false }
+        return pendingLost
+    }
+
     private func check() async {
         let now = await DYLoginState.sessionValue()
         defer { last = .some(now) }
         guard case .some(let before) = last else { return }
+        // 登录信息变了：以前的判断和还没回来的资料请求都作废
+        if before != now { DYLoginCheck.shared.reset() }
         if Self.isLoss(before: before, now: now, suppressed: suppressed > 0 || loginScreenOpen) {
             DYLiveModel.log("DDSESSION lost sessionid (not by app) → try keychain restore")
             // 本机还存着这个账号的登录快照时先用它自愈一次；抖音自己把凭据作废了就恢复不了，
             // 只有这种情况才弹「重新登录」。冷却在 DYAccountStore 里，不会反复拉扯。
+            DYLoginCheck.shared.noteLost(restorable: true)
             Task { @MainActor in
                 let restored = await DYAccountStore.shared.restoreCurrentIfPossible()
                 if restored {
-                    DYLiveModel.log("DDSESSION restored from keychain, no prompt")
+                    DYLiveModel.log("DDSESSION restored from keychain, verifying")
                     self.last = .some(await DYLoginState.sessionValue())
+                    await self.verifyRestored()
                 } else {
-                    NotificationCenter.default.post(name: .dySessionLost, object: nil)
+                    self.lost()
                 }
             }
         } else if (before == nil) != (now == nil) {
@@ -119,21 +147,42 @@ final class DYSessionWatch: NSObject, WKHTTPCookieStoreObserver {
 extension Notification.Name {
     /// 本机抖音登录被清掉（不是 App 自己退出 / 切换）
     static let dySessionLost = Notification.Name("douduo.sessionLost")
+    /// 登录信息还在，但账号资料接口隔 30 秒以上两次都说没登录
+    static let dyLoginExpired = Notification.Name("douduo.loginExpired")
+}
+
+extension DYLoginCheck {
+    static var live: Env {
+        Env(session: { await DYLoginState.sessionValue() },
+            ready: { UIApplication.shared.applicationState == .active && !DYOfflineDownloads.shared.isOffline },
+            expired: { NotificationCenter.default.post(name: .dyLoginExpired, object: nil) },
+            log: .shared)
+    }
 }
 
 /// 根界面挂一次：登录丢了弹提示，可直接去登录
 struct DYSessionLostAlert: ViewModifier {
     var onRelogin: () -> Void
     @State private var show = false
+    @State private var expired = false
 
     func body(content: Content) -> some View {
         content
-            .onReceive(NotificationCenter.default.publisher(for: .dySessionLost)) { _ in show = true }
+            .onReceive(NotificationCenter.default.publisher(for: .dySessionLost)) { _ in present(expired: false) }
+            .onReceive(NotificationCenter.default.publisher(for: .dyLoginExpired)) { _ in present(expired: true) }
+            .task { if DYSessionWatch.shared.takePendingLost() { present(expired: false) } }
             .alert("抖音登录已失效", isPresented: $show) {
                 Button("重新登录") { onRelogin() }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("本机的抖音登录被清掉了，评论、私信、关注要重新登录后才能用。未发出的评论草稿还在。")
+                Text(expired ? "隔半分钟问了抖音两次，都说这次登录已经失效。评论、私信、关注要重新登录后才能用。未发出的评论草稿还在。"
+                             : "本机的抖音登录被清掉了，评论、私信、关注要重新登录后才能用。未发出的评论草稿还在。")
             }
+    }
+
+    private func present(expired: Bool) {
+        _ = DYSessionWatch.shared.takePendingLost()
+        self.expired = expired
+        show = true
     }
 }

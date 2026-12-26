@@ -70,6 +70,9 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
     var categories: [String]? = nil
     /// 网页推荐里的广告（is_ads / raw_ad_data）。以前直接丢，现在保留并在简介下方标「广告」，设置可关（DYFeedExtras.adKey）
     var isAd: Bool? = nil
+    /// 手机端匿名实验拿来的（DYPhoneTrial）：不学喜好、不报给抖音账号
+    var phoneTrial: Bool? = nil
+    var isTrial: Bool { phoneTrial == true }
     /// 推荐流里混进来的直播间卡片（cell_room）。有值时这一页是直播，不是视频。
     var live: FeedLive? = nil
     struct FeedLive: Codable, Hashable, Sendable {
@@ -675,7 +678,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     /// 在抖音页面里发请求（页面 SDK 自动签名），JS 端把大 JSON 裁成精简结构再回传
-    func call(_ body: String, args: [String: Any], attempts: Int = 3) async throws -> Data {
+    /// fallback = 原生那次被要求验证时，要不要再到网页里试一次
+    func call(_ body: String, args: [String: Any], attempts: Int = 3, fallback: Bool = true) async throws -> Data {
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" {
             throw DYError.bad("本地标签回归已禁用网络请求")
@@ -689,7 +693,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
             if let s = await DYNativeJS.shared.run(prelude: Self.requestJS, body: body, args: args, name: name),
                let d = s.data(using: .utf8) {
                 let blocked = await MainActor.run { DYNative.lastReadCaptcha.map { $0.at >= started } ?? false }
-                if !blocked || DYNative.nativeOnly || (isWrite && hasNativeTicket) { return d }
+                if !blocked || !fallback || DYNative.nativeOnly || (isWrite && hasNativeTicket) { return d }
                 DYLiveModel.log("DDNATIVEJS captcha-fallback name=\(name) → page")
             } else if DYNative.nativeOnly || (isWrite && hasNativeTicket) {
                 throw DYError.bad("原生接口失败：\(name)")
@@ -738,6 +742,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     /// 观看上报：跟网页版一样，起播时报播放(aweme/stats)、登录时写观看历史(history/write)。
     /// 不上报，账号就学不到你在抖多里看了什么，推荐会和 App 越走越远。
     func reportWatch(_ a: DYAweme, preID: String?, preSeen: Bool) async {
+        // 手机端匿名实验的内容不算到账号头上
+        guard !a.isTrial else { return }
         let d = try? await call(Self.watchJS, args: [
             "id": a.id, "type": String(a.awemeType ?? 0), "author": a.author.uid ?? "",
             "pre": preID ?? "", "seen": preSeen ? "1" : "0"], attempts: 1)
@@ -850,7 +856,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         }
         switch outcome {
         case .ok: return .ok
-        case .notLoggedIn: return .notLoggedIn
+        case .notLoggedIn: return await Self.explain(.notLoggedIn, "点赞")
         case .needsVerify: return .failed("验证通过了，但抖音仍要求验证，请稍后再试")
         case .needsRearm(let why), .failed(let why): return .failed(why)
         }
@@ -863,10 +869,10 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         #if DEBUG
         ddWrite("DDACT dislike id=\(id) status=\(r.status) code=\(r.statusCode ?? -1) msg=\(r.msg ?? "-")")
         #endif
-        return Self.interpret(r)
+        return await Self.explain(Self.interpret(r), "不感兴趣")
     }
 
-    /// 统一解读：status_code 8 = 用户未登录；0 = 成功
+    /// 统一解读：status_code 8 = 抖音说没登录（再由 explain 看本机有没有登录）；0 = 成功
     private static func interpret(_ r: DYActionResp) -> DYActionResult {
         if r.status == 200, (r.statusCode ?? 0) == 0 { return .ok }
         if r.statusCode == 8 || (r.msg ?? "").contains("未登录") { return .notLoggedIn }
@@ -886,7 +892,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         #if DEBUG
         ddWrite("DDACT fav id=\(id) add=\(add) status=\(r.status) code=\(r.statusCode ?? -1) msg=\(r.msg ?? "-")")
         #endif
-        return Self.interpret(r)
+        return await Self.explain(Self.interpret(r), "收藏")
     }
 
     #if DEBUG
@@ -1954,31 +1960,79 @@ final class DYFeedModel: ObservableObject {
     static var mixIn: @MainActor (_ added: [DYAweme], _ existing: [DYAweme], _ queued: Set<String>, _ allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme] = { added, _, _, _ in added }
 
     /// 从候选池排进列表，顺便穿插短视频。返回排了几条推荐（混进来的不算，免得少拉推荐）
-    private func place(_ maxN: Int, relaxed: Bool = false) -> Int {
-        guard maxN > 0 else { return 0 }
+    private func place(_ asked: Int, relaxed: Bool = false) -> Int {
+        guard asked > 0 else { return 0 }
+        let taken = placeTrial(asked), maxN = asked - taken
+        guard maxN > 0 else { return taken }
         let start = items.count
         if let plan {
             planned = true
-            pool = plan.arrange(pool, after: items, count: maxN, allow: allowedRecommendations)
+            pool = plan.arrange(pool, after: items.filter { !$0.isTrial }, count: maxN, allow: allowedRecommendations)
         } else if planned {
             // 刚从本地推荐换回网页推荐：之前攒的候选不要了
             planned = false
             pool = []
         }
         let n = fill(maxN, relaxed: relaxed)
-        guard n > 0, !landscapeOnlyActive else { return n }
+        guard n > 0 else { return taken }
         let added = Array(items[start...])
+        guard !landscapeOnlyActive else {
+            Self.planner?.placed(added, how: .web, wideOnly: true)
+            return taken + n
+        }
         if let plan {
             noteFlags(added)
-            plan.placed(added)
-            return n
+            plan.placed(added, how: .pick, wideOnly: false)
+            return taken + n
         }
         let mixed = Self.mixIn(added, Array(items[..<start]), Set(pool.map(\.id)), allowedRecommendations)
         if mixed.count > added.count {
             noteFlags(mixed)
             items.replaceSubrange(start..., with: mixed)
         }
-        return n
+        Self.planner?.placed(mixed, how: .web, wideOnly: false)
+        return taken + n
+    }
+
+    /// 手机端匿名实验（App 启动时注入 DYPhoneTrial，默认关）：开着而且手头有，就先放它的；没有就照常放
+    static var trial: (any DYFeedTrial)?
+    private var trialReady: Bool { !landscapeOnlyActive && !offlinePlayback && Self.trial?.active == true }
+
+    private func placeTrial(_ n: Int) -> Int {
+        guard trialReady, let trial = Self.trial else { return 0 }
+        let got = allowedRecommendations(trial.take(n, have: Set(items.map(\.id)).union(pool.map(\.id))))
+        items += got
+        Self.planner?.placed(got, how: .phone, wideOnly: false)
+        return got.count
+    }
+
+    /// 刚打开实验：正看的和下一条不动，后面的先收回来，把手机端的放前面
+    func startTrial(after index: Int) {
+        guard trialReady else { return }
+        let keep = min(index + 2, items.count)
+        let n = takeBack(from: keep)
+        _ = place(max(n, 4))
+    }
+
+    /// 关掉实验：还没看到的手机端内容马上拿走
+    func dropTrial(after index: Int) {
+        let later = items.dropFirst(index + 1), out = later.filter(\.isTrial)
+        guard !out.isEmpty else { return }
+        Self.planner?.unplaced(out)
+        items = Array(items.prefix(index + 1)) + later.filter { !$0.isTrial }
+        // 后面一条都没剩就先从手头的候选里补，免得划不动
+        if items.count == index + 1 { _ = place(plan?.ahead ?? 4) }
+    }
+
+    /// 从 keep 起往后的收回候选（提问页直接去掉，手机端的还给实验那边）。返回收回几条
+    private func takeBack(from keep: Int) -> Int {
+        let later = items[keep...].filter { !$0.id.hasPrefix("ask:") }
+        items.removeSubrange(keep...)
+        Self.planner?.unplaced(later)
+        let phone = later.filter(\.isTrial)
+        if !phone.isEmpty { Self.trial?.putBack(phone) }
+        pool = later.filter { !$0.isTrial } + pool
+        return later.count
     }
 
     /// 本地推荐（App 启动时注入 DYLocalFeed；脚本测试里没有）
@@ -2015,12 +2069,8 @@ final class DYFeedModel: ObservableObject {
     /// 喜好刚变：当前条后面留两条（已经缓冲好了），再往后的重新挑
     func replan(after index: Int) {
         let keep = index + 3
-        guard let plan, !offlinePlayback, items.count > keep else { return }
-        let later = items[keep...].filter { !$0.id.hasPrefix("ask:") }
-        items.removeSubrange(keep...)
-        plan.unplaced(later)
-        pool = later + pool
-        _ = place(later.count)
+        guard plan != nil, !offlinePlayback, items.count > keep else { return }
+        _ = place(takeBack(from: keep))
     }
 
     /// 账号里已点赞/已收藏的，进页面就是选中态
@@ -2046,11 +2096,13 @@ final class DYFeedModel: ObservableObject {
         let previous = items
         let index = currentID.flatMap { id in previous.firstIndex { $0.id == id } } ?? 0
         items = allowedRecommendations(items)
+        let left = Set(items.map(\.id))
+        Self.planner?.unplaced(previous.dropFirst(index + 1).filter { !left.contains($0.id) })
         pool = allowedRecommendations(pool)
         if let currentID, items.contains(where: { $0.id == currentID }) { return currentID }
         let survivingIDs = Set(items.map(\.id))
         let next = previous.dropFirst(index).first { survivingIDs.contains($0.id) }?.id
-        if items.isEmpty { fill(6, relaxed: true); return items.first?.id }
+        if items.isEmpty { fill(6, relaxed: true); notePlaced(from: 0, .remix); return items.first?.id }
         return currentID == nil ? items.first?.id : (next ?? items.last?.id)
     }
 
@@ -2117,14 +2169,21 @@ final class DYFeedModel: ObservableObject {
     func remix(after index: Int?, keepAll: Bool = false) {
         let keep = (index ?? -1) + 1
         guard keep <= items.count else { return }
-        let upcoming = items[keep...].filter { !$0.id.hasPrefix("ask:") }
-        items.removeSubrange(keep...)
-        pool = upcoming + pool
+        let upcoming = takeBack(from: keep)
         mixCredit = 1 - Self.portraitTarget
-        let placed = fill(max(upcoming.count, 6))
-        if keepAll, placed < upcoming.count { fill(upcoming.count - placed, relaxed: true) }
+        let first = placeTrial(upcoming), start = items.count
+        let placed = first + fill(max(upcoming, 6) - first)
+        if keepAll, placed < upcoming { fill(upcoming - placed, relaxed: true) }
+        notePlaced(from: start, .remix)
         trimPool()
     }
+
+    /// 没经过 place() 直接排进来的（改设置重排、启动缓存），也要记账、记下当时的情况
+    private func notePlaced(from start: Int, _ how: DYFeedShot.Way) {
+        guard let planner = Self.planner, start < items.count else { return }
+        planner.placed(Array(items[start...]), how: planner.active ? how : .web, wideOnly: landscapeOnlyActive)
+    }
+    func noteCachedStart() { notePlaced(from: 0, .cache) }
 
     /// 启动时把本地已缓存、没看过、又不在列表里的放到候选池最前（秒开）
     func seedPool(_ cached: [DYAweme]) {
@@ -2165,6 +2224,10 @@ final class DYFeedModel: ObservableObject {
         // 平时凑够 3 条就停，不为了凑满再多拉一页：越晚拉，越能用上刚看完、刚点赞的
         // 本地推荐手头有一池候选，排满要的条数就行；候选不够比时顺便多拉一页
         let enough = firstScreen ? 1 : plan == nil ? 3 : want
+        if trialReady {
+            await Self.trial?.prepare()
+            guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return }
+        }
         var added = place(want)
         do {
             var pages = 0
@@ -2209,8 +2272,19 @@ protocol DYFeedPlanner: AnyObject {
     func fetched(_ n: Int)
     /// 候选重新排：最前面 count 条是挑好的
     func arrange(_ pool: [DYAweme], after existing: [DYAweme], count: Int, allow: @MainActor ([DYAweme]) -> [DYAweme]) -> [DYAweme]
-    func placed(_ items: [DYAweme])
+    /// 真排进列表了。how = 怎么排的；wideOnly = 横屏时只放横屏正在生效
+    func placed(_ items: [DYAweme], how: DYFeedShot.Way, wideOnly: Bool)
     func unplaced(_ items: [DYAweme])
+}
+
+/// 手机端匿名实验要会的几件事（DYPhoneTrial）
+@MainActor
+protocol DYFeedTrial: AnyObject {
+    var active: Bool { get }
+    /// 手头不够就去拿；能不能拿、拿几次由它自己管
+    func prepare() async
+    func take(_ n: Int, have: Set<String>) -> [DYAweme]
+    func putBack(_ items: [DYAweme])
 }
 
 private struct DYFeedHostFrameKey: PreferenceKey {
@@ -7422,13 +7496,14 @@ extension DYFeedModel {
         // 拿旧条目起播会一直等到超时（实测有条等了 56.93 秒）。
         // 启动先用「已缓存、还没看过」的本地视频秒开，随后由 loadMore 拉新推荐。
         // 冷启动只读一次缓存目录：原来下面又读一遍，启动主线程上白做一次文件扫描。
-        let cached = DYVideoCache.pendingSnapshot()
+        let cached = DYVideoCache.pendingSnapshot().filter { !$0.isTrial }
         if items.isEmpty, !cached.isEmpty {
             seedPool(cached)
             // 先按竖横比例排；比例凑不齐也照原顺序补满——推荐还没拉回来之前，只有这些本地缓存的能播。
             // 以前凑不齐就停（真机日志：本地有 4 条却只排进 1 条），上滑没有下一条可去，像卡住。
             let strict = fill(6)
             if strict < 6 { fill(6 - strict, relaxed: true) }
+            noteCachedStart()
             markAccountState(cached)
             result = (items.first?.id, [:])
             DYLiveModel.log("DDCACHE 启动从缓存起播 n=\(items.count)/\(cached.count)")

@@ -5,7 +5,7 @@ R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 read = lambda n: (R / n).read_text(encoding="utf-8")
 MAIN = r'''
 struct DYAweme { let id: String; var duration = 30.0; var images: [String] = []; var play: String? = "u"; var isAd: Bool? = nil
-    var live: Int? = nil; var author = Author(); struct Author { var uid: String? = nil } }
+    var live: Int? = nil; var isTrial = false; var author = Author(); struct Author { var uid: String? = nil } }
 enum DYLiveModel { static func log(_ s: String) {} }
 enum DYFeedModel { nonisolated(unsafe) static var isSeen: (String) -> Bool = { _ in false } }
 enum DYListKind { case like }
@@ -135,7 +135,8 @@ def has(ok, m):
 f, x, h, w, s, a, j = (read(n) for n in ("DouyinFeedView.swift", "DouyinExtras.swift", "DYRecommendFeedHost.swift", "DYWatchSync.swift", "DYSettingsScreen.swift", "DouDuoApp.swift", "DYNativeJS.swift"))
 load = f[f.index("    func loadMore(_ bridge: DouyinBridge, want asked: Int? = nil) async {"):f.index("    func reset() { items = []; hasMore = true")]
 has("fill(" not in load and load.count("place(") == 4, "拉推荐都走穿插")
-has("guard n > 0, !landscapeOnlyActive else { return n }" in f, "只看横屏时不混")
+pl = f[f.index("private func place(_ asked"):]
+has(pl.index("guard !landscapeOnlyActive else {") < pl.index("Self.mixIn(added"), "只看横屏时不混")
 has("DYFeedModel.mixIn = { DYShortMix.shared.weave(" in a, "启动时接上")
 has("DYWatchSignals.shared.reset(); DYShortMix.shared.reset()" in f, "换账号清空")
 has("DYShortMix.shared.refill(bridge, level: feed.plan == nil ? .current : .normal)" in h[h.index("func focusCurrent()"):h.index("func refillIfStuck")], "换条时备货")

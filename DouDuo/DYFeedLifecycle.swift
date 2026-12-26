@@ -19,6 +19,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
     @AppStorage(DYPictureMix.key) private var pictureMix = DYPictureMix.defaultMix
+    @AppStorage(DYPhoneTrial.key) private var phoneTrial = false
 
     /// 屏蔽词和这几个开关变了，就把列表重新筛一遍
     private var filterKey: String {
@@ -151,7 +152,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         }
         .task(id: host.currentID) {
             // 旧会话没有新增字段：只补当前作品元数据，不换播放地址、不丢进度。
-            guard !feed.offlinePlayback, let id = host.currentID, feed.items.contains(where: { $0.id == id && $0.publishedAt == nil }),
+            guard !feed.offlinePlayback, let id = host.currentID, feed.items.contains(where: { $0.id == id && $0.publishedAt == nil && !$0.isTrial }),
                   let detail = try? await host.bridge.awemeDetail(id), !Task.isCancelled,
                   let index = feed.items.firstIndex(where: { $0.id == id }) else { return }
             feed.items[index].publishedAt = detail.publishedAt
@@ -208,6 +209,11 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         }
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
         .modifier(DYDislikePrompt(host: host, feed: feed))
+        .onChange(of: phoneTrial) { _, on in host.phoneTrialChanged(on) }
+        // 匿名实验用完、失败停下时说一句，免得以为后面放的还是手机端内容
+        .onChange(of: DYPhoneTrial.shared.phase) { old, new in
+            if let text = DYPhoneTrial.notice(from: old, to: new, base: DYFeedSource.current.title) { host.showToast(text) }
+        }
         // 点开评论看也算感兴趣
         .onChange(of: host.showComments) { _, shown in if shown { DYLocalFeed.shared.act(host.current, .comment) } }
         .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }

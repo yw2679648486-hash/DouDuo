@@ -37,19 +37,19 @@ extension DouyinBridge {
     func addWatchLater(_ awemeID: String) async throws -> DYActionResult {
         let r = try await manage(Self.watchLaterAddJS, ["id": awemeID], tag: "watchlater-add")
         if r.status == 200, r.statusCode == 4 { return .failed("稍后再看已达上限") }
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "稍后再看")
     }
 
     /// 移出稍后再看（POST watchlater/remove，remove_type 0 = 只移除选中的）。
     func removeWatchLater(_ awemeID: String) async throws -> DYActionResult {
         let r = try await manage(Self.watchLaterRemoveJS, ["id": awemeID], tag: "watchlater-remove")
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "稍后再看")
     }
 
     /// 清空观看历史（POST history/clear）。清掉就找不回来，调用前要让用户确认。
     func clearHistory() async throws -> DYActionResult {
         let r = try await manage(Self.historyClearJS, [:], tag: "history-clear")
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "清空观看历史")
     }
 
     /// 拉黑 / 解除拉黑（POST user/block，block_type 1 拉黑、0 解除）。
@@ -57,7 +57,7 @@ extension DouyinBridge {
     func blockUser(uid: String, secUid: String, block: Bool) async throws -> DYActionResult {
         let r = try await manage(Self.blockJS, ["uid": uid, "sec": secUid, "type": block ? "1" : "0"],
                                  tag: block ? "block" : "unblock")
-        let result = Self.manageResult(r)
+        let result = await Self.explain(Self.manageResult(r), "拉黑")
         guard case .ok = result else { return result }
         guard r.blockStatus == (block ? 1 : 0) else { return .failed("抖音没有确认，请到对方主页核对") }
         return .ok
@@ -66,7 +66,7 @@ extension DouyinBridge {
     /// 移除粉丝（POST remove/follower）。对方不再关注我。
     func removeFollower(secUid: String) async throws -> DYActionResult {
         let r = try await manage(Self.removeFollowerJS, ["sec": secUid], tag: "remove-follower")
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "移除粉丝")
     }
 
     // 请求体是 JSON 字符串，但 Content-Type 仍是表单类型——网页版就是这么发的。

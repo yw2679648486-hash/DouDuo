@@ -25,6 +25,8 @@ struct DYSettingsScreen: View {
     @AppStorage(DYShortMixLevel.key) private var shortMix = DYShortMixLevel.defaultLevel
     @AppStorage(DYPictureMix.key) private var pictureMix = DYPictureMix.defaultMix
     @AppStorage(DYFeedAsk.Rate.key) private var askRate = DYFeedAsk.Rate.defaultRate
+    @AppStorage(DYTallShort.key) private var tallShort = false
+    @AppStorage(DYPhoneTrial.key) private var phoneTrial = false
     @AppStorage(DYVideoLine.key) private var videoLine = DYVideoLine.auto
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
@@ -222,6 +224,11 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.feedSource")
                     }
+                    DDSettingRow(icon: "iphone.gen3", tint: DDSettingTint.blue, title: DYPhoneTrial.title,
+                                 subtitle: "实际来源：抖音手机端公开接口，不带登录，不是你账号的推荐。" + DYPhoneTrial.shared.status(base: feedSource.title)) {
+                        Toggle(DYPhoneTrial.title, isOn: $phoneTrial).labelsHidden().tint(Color(uiColor: .systemGreen))
+                            .accessibilityIdentifier("settings.phoneTrial")
+                    }
                     NavigationLink { DYTasteScreen() } label: {
                         DDSettingRow(icon: "heart.text.square.fill", tint: DDSettingTint.blue, title: "我的喜好",
                                      subtitle: DYLocalFeed.shared.learned) { EmptyView() }
@@ -250,6 +257,12 @@ struct DYSettingsScreen: View {
                         }
                         .labelsHidden()
                         .accessibilityIdentifier("settings.shortMix")
+                    }
+                    if feedSource == .local {
+                        DDSettingRow(icon: "arrow.up.to.line", tint: DDSettingTint.blue, title: "优先竖屏短视频", subtitle: DYTallShort.detail) {
+                            Toggle("优先竖屏短视频", isOn: $tallShort).labelsHidden().tint(Color(uiColor: .systemGreen))
+                                .accessibilityIdentifier("settings.tallShort")
+                        }
                     }
                     DDSettingRow(icon: "photo.on.rectangle.angled", tint: DDSettingTint.blue, title: "推荐里放图文", subtitle: pictureMix.detail) {
                         Picker("推荐里放图文", selection: $pictureMix) {
@@ -288,7 +301,7 @@ struct DYSettingsScreen: View {
                             .accessibilityIdentifier("settings.feed.product")
                     }
                 } header: { Text("推荐") } footer: {
-                    Text("抖音网页推荐几乎不给图文。App 会从你关注的人、喜欢的作者和相关推荐里找，不够时用你的账号在后台搜几次图文（一天最多 \(DYLocalFeed.searchesPerDay) 次，只在用本地推荐时），抖音的搜索记录里可能会出现这些词。")
+                    Text("「优先竖屏短视频」和「短视频优先」「固定 70% 竖屏」各管各的：短视频优先选「关」也照样加分；70% 是按方向算的，竖的图文也占名额，不等于竖屏短视频占 70%。\n\n「\(DYPhoneTrial.title)」拿到的是谁都能看的公开内容，条数不多，不会按你的喜好挑，也不会记进喜好或告诉你的账号。抖音随时可能关掉这个接口；重复、失败会自己停下，改放上面选的来源。\n\n抖音网页推荐几乎不给图文。App 会从你关注的人、喜欢的作者和相关推荐里找，不够时用你的账号在后台搜几次图文（一天最多 \(DYLocalFeed.searchesPerDay) 次，只在用本地推荐时），抖音的搜索记录里可能会出现这些词。")
                 }
 
                 Section {
@@ -306,6 +319,14 @@ struct DYSettingsScreen: View {
                     }
                     .accessibilityIdentifier("settings.streak")
                 } header: { Text("私信") }
+
+                Section {
+                    NavigationLink { DYCheckLogScreen() } label: {
+                        DDSettingRow(icon: "stethoscope", tint: DDSettingTint.red, title: "登录诊断记录",
+                                     subtitle: "老是要重新登录时，把记录导出来看原因") { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.checkLog")
+                } header: { Text("登录") }
 
                 Section {
                     NavigationLink {

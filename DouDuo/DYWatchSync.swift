@@ -13,7 +13,7 @@ final class DYWatchReporter {
 
     func play(_ item: DYAweme?, previous: DYAweme? = nil, bridge: DouyinBridge) {
         guard let item, item.live == nil else { return }
-        DYWatchSignals.shared.enter(item.id, author: item.author.uid)
+        DYWatchSignals.shared.enter(item.id, author: item.isTrial ? nil : item.author.uid)
         current = item
         self.bridge = bridge
         guard item.id != lastID else { return }
@@ -27,7 +27,7 @@ final class DYWatchReporter {
             guard !Task.isCancelled else { return }
             self?.pending = nil
             // 单独起一个任务发：请求已经发出去就别跟着划走取消
-            Task { await bridge.reportWatch(item, preID: previous?.id, preSeen: seen) }
+            Task { await bridge.reportWatch(item, preID: previous?.isTrial == true ? nil : previous?.id, preSeen: seen) }
         }
     }
 
@@ -95,35 +95,40 @@ final class DYWatchReportStatus {
 
 /// 把抖音账号的观看历史拉下来，记进本机「看过的」：在官方 App 或网页上看过的，这里的推荐不再重复。
 /// 名单按账号分开存（DYSeenHistory），切换账号后各拉各的。
+/// 多久一次、要验证时怎么停见 DYHistoryGate。
 @MainActor
 enum DYWatchHistorySync {
-    /// 换账号或刚启动时多拉几页，之后定时只补最新一页
-    static let firstPages = 3
-    static let interval: TimeInterval = 10 * 60
+    /// 本次打开后成功过的账号：之后只补最新一页
     private static var syncedUID: String?
-    private static var lastPull = Date.distantPast
     private static var running = false
 
     static func pullIfNeeded(_ bridge: DouyinBridge) async {
         guard let uid = DYAccountStore.shared.currentID, !uid.isEmpty, !running else { return }
-        let first = uid != syncedUID
-        guard first || Date().timeIntervalSince(lastPull) >= interval else { return }
         running = true
         defer { running = false }
-        lastPull = Date()
-        var cursor = "0", added = 0
-        for _ in 0..<(first ? firstPages : 1) {
-            // 没拉到就算了：syncedUID 不变，下一轮再试
-            guard let page = try? await bridge.myList(.history, cursor: cursor),
-                  DYAccountStore.shared.currentID == uid else { return }
-            for item in page.items where !DYSeenHistory.shared.contains(item.id) {
-                DYSeenHistory.shared.mark(item.id)
-                added += 1
-            }
-            guard page.hasMore, page.cursor != cursor else { break }
-            cursor = page.cursor
-        }
+        let result = await DYHistoryPull(
+            session: { await DYLoginState.sessionValue() },
+            account: { DYAccountStore.shared.currentID },
+            online: { !DYOfflineDownloads.shared.isOffline },
+            page: { await bridge.historyPage($0) },
+            mark: { id in
+                guard !DYSeenHistory.shared.contains(id) else { return false }
+                DYSeenHistory.shared.mark(id)
+                return true
+            },
+            log: .shared).run(first: uid != syncedUID)
+        guard case .done(let added) = result else { return }
         syncedUID = uid
         DYLiveModel.log("DDSEEN 账号历史同步 +\(added) total=\(DYSeenHistory.shared.count)")
+    }
+
+    /// 用户做完了验证，或者重新登录了：停着的可以恢复，但照样要满 10 分钟
+    static func lift(_ uid: String? = DYAccountStore.shared.currentID) {
+        guard let uid, !uid.isEmpty else { return }
+        var gate = DYHistoryGate.load(uid)
+        guard gate.paused != nil else { return }
+        gate.succeeded()
+        DYHistoryGate.store(gate, uid)
+        DYCheckLog.shared.add(.history, "history/read", .lifted)
     }
 }

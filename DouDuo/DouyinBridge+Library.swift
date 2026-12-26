@@ -93,7 +93,7 @@ extension DouyinBridge {
     private func page<T: Decodable>(_ js: String, _ args: [String: Any], _: T.Type) async throws -> (items: [T], cursor: String, hasMore: Bool) {
         let d = try await call(js, args: args, attempts: 2)
         let p = try JSONDecoder().decode(DYPageResp<T>.self, from: d)
-        if p.code == 8 || (p.msg ?? "").contains("未登录") { throw DYError.bad("抖音未登录：请在「我的」中登录后重试") }
+        if p.code == 8 || p.code == 2483 { throw await Self.notAllowed("读取列表", http: p.status, code: p.code) }
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
         if let c = p.code, c != 0 { throw DYError.bad(p.msg?.isEmpty == false ? p.msg! : "抖音返回 \(c)") }
         return (p.items, p.cursor, p.hasMore)
@@ -111,7 +111,7 @@ extension DouyinBridge {
             let d = try await call(js, args: args, attempts: 1)
             let r = try JSONDecoder().decode(DYBatchResp.self, from: d)
             DYLiveModel.log("DDSEND \(tag) n=\(chunk.count) status=\(r.status) code=\(r.statusCode.map(String.init) ?? "nil") failed=\(r.failed?.count ?? 0)")
-            let res = Self.manageResult(DYManageResp(status: r.status, statusCode: r.statusCode, msg: r.msg))
+            let res = await Self.explain(Self.manageResult(DYManageResp(status: r.status, statusCode: r.statusCode, msg: r.msg)), "批量管理")
             switch res {
             case .ok: anyOK = true; failed += r.failed ?? []
             case .notLoggedIn: return DYBatchResult(result: .notLoggedIn, failedIDs: ids)
@@ -167,14 +167,14 @@ extension DouyinBridge {
                                args: ["fid": id ?? "", "action": String(action), "name": name, "secret": secret ? "1" : "0"], attempts: 1)
         let r = try JSONDecoder().decode(DYCollectsResp.self, from: d)
         DYLiveModel.log("DDSEND collects-maintain action=\(action) status=\(r.status) code=\(r.statusCode.map(String.init) ?? "nil")")
-        return (Self.manageResult(DYManageResp(status: r.status, statusCode: r.statusCode, msg: r.msg)), r.folder)
+        return (await Self.explain(Self.manageResult(DYManageResp(status: r.status, statusCode: r.statusCode, msg: r.msg)), "收藏夹"), r.folder)
     }
 
     /// 把视频放进收藏夹（collects/video/move，item_type 2；会顺带收藏这条）
     func moveToFolder(_ awemeIDs: [String], folder: DYCollectsFolder) async throws -> DYActionResult {
         let r = try await writeCall(Self.collectsMoveJS, ["ids": awemeIDs.joined(separator: ","), "fid": folder.id, "fname": folder.name],
                                     tag: "collects-move")
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "放进收藏夹")
     }
 
     // MARK: 合集 / 音乐
@@ -209,14 +209,14 @@ extension DouyinBridge {
     func collectMusic(_ musicID: String, on: Bool) async throws -> DYActionResult {
         let r = try await writeCall(Self.musicCollectJS, ["mid": musicID, "action": on ? "1" : "0"], tag: on ? "music-collect" : "music-uncollect")
         if r.status == 200, r.statusCode == 3_007_005 { return .ok }
-        return Self.manageResult(r)
+        return await Self.explain(Self.manageResult(r), "收藏音乐")
     }
 
     // MARK: 通知
 
     /// 删除一条通知（notice/del，action_type 0 普通；1 = 拒绝关注请求）
     func deleteNotice(_ id: String, rejectFollowRequest: Bool = false) async throws -> DYActionResult {
-        Self.manageResult(try await writeCall(Self.noticeDelJS, ["nid": id, "action": rejectFollowRequest ? "1" : "0"], tag: "notice-del"))
+        await Self.explain(Self.manageResult(try await writeCall(Self.noticeDelJS, ["nid": id, "action": rejectFollowRequest ? "1" : "0"], tag: "notice-del")), "删除通知")
     }
 
     /// 赞了这条作品的人（favorite/list，item_id + 游标）
@@ -226,7 +226,7 @@ extension DouyinBridge {
 
     /// 通过关注请求（私密账号；commit/follow/request/approve，from_user_id）
     func approveFollowRequest(uid: String) async throws -> DYActionResult {
-        Self.manageResult(try await writeCall(Self.approveFollowJS, ["uid": uid], tag: "follow-approve"))
+        await Self.explain(Self.manageResult(try await writeCall(Self.approveFollowJS, ["uid": uid], tag: "follow-approve")), "通过关注请求")
     }
 
     // MARK: 翻译 / 弹幕 / 短链

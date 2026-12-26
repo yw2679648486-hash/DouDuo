@@ -122,9 +122,44 @@ extension DYRecommendFeedHost {
     /// 点了「不感兴趣」：先问是哪方面（DYDislikePrompt），关掉弹窗才真的拿走
     func dislike(_ id: String) {
         guard let item = feed.items.first(where: { $0.id == id }), !item.isAsk else { return }
+        // 手机端匿名实验的：只拿走，不问原因、不记喜好、不告诉抖音
+        guard !item.isTrial else { return removeTrial(id) }
         guard item.live == nil else { return confirmDislike(id, []) }
         // 等长按出来的那个面板先收起，两个弹窗叠着系统会丢掉后一个
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { feed.disliking = item }
+    }
+
+    private func removeTrial(_ id: String) {
+        guard let i = feed.items.firstIndex(where: { $0.id == id }) else { return }
+        let next = i + 1 < feed.items.count ? feed.items[i + 1].id : (i > 0 ? feed.items[i - 1].id : nil)
+        scrollEndTask?.cancel(); userScrolling = false
+        showComments = false
+        if currentID == id { currentID = next; scrollID = next }
+        feed.items.remove(at: i)
+        resume[id] = nil
+        saveSession()
+        showToast("已拿走。这是手机端匿名内容，不影响你的喜好")
+        if next == nil { Task { await feed.loadMore(bridge); currentID = feed.items.first?.id; scrollID = currentID } }
+    }
+
+    /// 打开 / 关掉「手机端推荐（匿名实验）」
+    func phoneTrialChanged(_ on: Bool) {
+        guard on else {
+            DYPhoneTrial.shared.turnedOff()
+            feed.dropTrial(after: currentIndex ?? -1)
+            guard initialized else { return }
+            lastFeedPull = .distantPast
+            return focusCurrent()
+        }
+        DYPhoneTrial.shared.turnedOn()
+        guard initialized, !feed.offlinePlayback else { return }
+        Task {
+            await DYPhoneTrial.shared.prepare()
+            // 等的时候可能又关掉了，或者正在刷新
+            guard DYPhoneTrial.shared.active, !refreshing, !feed.offlinePlayback, let i = currentIndex else { return }
+            feed.startTrial(after: i)
+            focusCurrent()
+        }
     }
 
     /// 从列表拿掉并切到下一条，后台告诉抖音（失败只提示，不把视频塞回来）
@@ -166,7 +201,7 @@ extension DYRecommendFeedHost {
 
     /// 隔几十条，在正看的这条后面放一页提问（DYFeedAsk）。看够几秒、手没在划的时候才放，画面不会动
     func offerAsk() async {
-        guard feed.plan != nil, let item = current, DYFeedAsk.shared.ready(item) else { return }
+        guard feed.plan != nil, let item = current, !item.isTrial, DYFeedAsk.shared.ready(item) else { return }
         do { try await Task.sleep(for: .seconds(DYFeedAsk.settle)) } catch { return }
         guard currentID == item.id, !userScrolling, !refreshing, !showComments, !feed.offlinePlayback, feed.disliking == nil,
               DYFeedAsk.shared.ready(item), let i = currentIndex, i + 1 < feed.items.count else { return }
@@ -212,7 +247,7 @@ extension DYRecommendFeedHost {
         var result: [DYAweme] = []
         func add(_ candidates: [DYAweme]) {
             for item in feed.allowedRecommendations(candidates) where result.count < count {
-                guard item.images.isEmpty, item.duration.isFinite, item.duration > 0,
+                guard item.images.isEmpty, !item.isTrial, item.duration.isFinite, item.duration > 0,
                       let playback = item.play.flatMap(URL.init(string:)),
                       let scheme = playback.scheme?.lowercased(),
                       scheme == "http" || scheme == "https",
@@ -325,7 +360,7 @@ extension DYRecommendFeedHost {
         var ids = Set<String>()
         let videos = feed.allowedRecommendations(fallback ? automatic + saved : saved + automatic)
             .filter {
-                $0.images.isEmpty && !feed.failedRecommendationIDs.contains($0.id) &&
+                $0.images.isEmpty && !$0.isTrial && !feed.failedRecommendationIDs.contains($0.id) &&
                     DYVideoCache.localURL($0.id) != nil && ids.insert($0.id).inserted
             }
         if fallback, videos.isEmpty { return false }
@@ -427,7 +462,7 @@ extension DYRecommendFeedHost {
         let currentItem = feed.items[i].isAsk ? nil : feed.items[i]
         let ahead = feed.items.dropFirst(i + 1).filter { !$0.isAsk }
         let regionIDs = ahead.prefix(2).filter {
-            DYPublicationRegion.name(for: $0.publicationCityCode, country: $0.publicationCountry) == nil
+            !$0.isTrial && DYPublicationRegion.name(for: $0.publicationCityCode, country: $0.publicationCountry) == nil
         }.map(\.id)
         Task(priority: .utility) { await DYPublicationRegionClient.shared.prefetch(regionIDs) }
         Task {
@@ -701,20 +736,23 @@ extension DYRecommendFeedHost {
         if feed.finishedOfflineID == old { feed.finishedOfflineID = nil }
         if feed.onlineContinuationID == old { feed.onlineContinuationID = nil }
         guard !feed.offlinePlayback else { return }
-        let seen = bridge.leftVideo(old.flatMap { id in feed.items.first { $0.id == id } }, feed: true)
+        let last = old.flatMap { id in feed.items.first { $0.id == id } }
+        let seen = bridge.leftVideo(last, feed: true)
         let fromAsk = old?.hasPrefix(DYFeedAsk.prefix) == true
         if let old, fromAsk { DYFeedAsk.shared.leave(old); if let i = currentIndex { dropUnwanted(after: i) } }
         guard let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
         // 提问页不是视频，不能报给抖音
         guard !item.isAsk else { return DYFeedAsk.shared.shown(new) }
-        DYFeedAsk.shared.passed()
         // 只要划到就算看过：之后推荐再推这条直接跳过
         DYSeenHistory.shared.mark(new)
-        DYWatchSignals.shared.enter(new, author: item.author.uid)
+        // 手机端匿名实验的只在本机计时：不带作者就不会混进发给抖音的观看情况，也不上报
+        DYWatchSignals.shared.enter(new, author: item.isTrial ? nil : item.author.uid)
+        guard !item.isTrial else { return }
+        DYFeedAsk.shared.passed()
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !feed.offlinePlayback, currentID == new else { return }
-            await bridge.reportWatch(item, preID: fromAsk ? nil : old, preSeen: seen)
+            await bridge.reportWatch(item, preID: fromAsk || last?.isTrial == true ? nil : old, preSeen: seen)
         }
     }
 

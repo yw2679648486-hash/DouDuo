@@ -173,7 +173,7 @@ extension DouyinBridge {
     func noticeCounts() async throws -> [DYNoticeCount] {
         let d = try await call(Self.noticeCountJS, args: [:], attempts: 1)
         let p = try JSONDecoder().decode(DYNoticeCountPage.self, from: d)
-        if p.code == 8 { throw DYError.bad("抖音未登录") }
+        if p.code == 8 { throw await Self.notAllowed("读取消息数", http: p.status, code: 8) }
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
         if let inter = p.inter, !inter.isEmpty {
             DYNoticeGroupMap.update(inter)
@@ -189,7 +189,7 @@ extension DouyinBridge {
             DYLiveModel.log("DDNOTICE decode-fail group=\(group) \(String(describing: error).prefix(300))")
             throw error
         }
-        if p.code == 8 { throw DYError.bad("抖音未登录") }
+        if p.code == 8 { throw await Self.notAllowed("读取消息", http: p.status, code: 8) }
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
         DYLiveModel.log("DDNOTICE_FETCH group=\(group) markRead=\(markRead) min=\(minTime) n=\(p.items.count)\(p.msg.map { " msg=\($0)" } ?? "")")
         return (p.items, p.maxTime, p.hasMore)
@@ -218,7 +218,7 @@ extension DouyinBridge {
         if let sh = p.shape {
             DYLiveModel.log("DDDETAILSHAPE id=\(id) type=\(sh.t.map(String.init) ?? "-") media=\(sh.m.map(String.init) ?? "-") dur=\(Int(sh.dur ?? 0))ms wh=\(sh.wh ?? "-") play=\(sh.play ?? 0) gears=\(sh.gears ?? 0) img=\(sh.img ?? 0) img0=\(sh.img0 ?? "-") music=\(sh.music == true) keys=\(sh.keys ?? "")")
         }
-        if p.code == 8 { throw DYError.bad("抖音未登录") }
+        if p.code == 8 { throw DYNotAllowed("打开视频") }
         guard p.status == 200, let item = p.item, item.play != nil || !item.images.isEmpty else {
             DYLiveModel.log("DDDETAIL fail id=\(id) http=\(p.status) code=\(p.code.map(String.init) ?? "-") msg=\(p.msg ?? "-") hasItem=\(p.item != nil)")
             throw DYError.bad(p.msg?.isEmpty == false ? p.msg! : "打不开这条视频")
@@ -229,7 +229,7 @@ extension DouyinBridge {
     func userPosts(_ sec: String, cursor: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
         let d = try await call(Self.authorPostJS, args: ["sec": sec, "cursor": cursor], attempts: 1)
         let p = try JSONDecoder().decode(DYMoreList.self, from: d)
-        if p.code == 8 { throw DYError.bad("抖音未登录") }
+        if p.code == 8 { throw await Self.notAllowed("读取作品", http: p.status, code: 8) }
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
         return (p.items, p.cursor, p.hasMore)
     }
@@ -238,7 +238,7 @@ extension DouyinBridge {
     func followState(sec: String) async throws -> (followed: Bool, uid: String?, blocked: Bool) {
         let d = try await call(Self.followReadJS, args: ["sec": sec], attempts: 1)
         let p = try JSONDecoder().decode(DYFollowRead.self, from: d)
-        if p.code == 8 { throw DYError.bad("抖音未登录") }
+        if p.code == 8 { throw await Self.notAllowed("读取关注状态", http: p.status, code: 8) }
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
         return (p.follow > 0, p.uid, p.blocked ?? false)
     }
@@ -280,7 +280,7 @@ extension DouyinBridge {
             if follow { DYLocalFeed.shared.followed(uid) }
             return .ok
         }
-        if r.statusCode == 8 || (r.msg ?? "").contains("未登录") { return .notLoggedIn }
+        if r.statusCode == 8 { return await Self.explain(.notLoggedIn, "关注") }
         return .failed(r.msg?.isEmpty == false ? r.msg! : "HTTP \(r.status) / code \(r.statusCode ?? -1)")
     }
 
@@ -290,7 +290,7 @@ extension DouyinBridge {
         let r = try JSONDecoder().decode(DYActionResp.self, from: d)
         DYLiveModel.log("DDSEND comment-digg cid=\(cid) aweme=\(awemeID) digg_type=\(like ? 1 : 0) status=\(r.status) code=\(r.statusCode ?? -1) msg=\(r.msg ?? "-")")
         if r.status == 200, (r.statusCode ?? 0) == 0 { return .ok }
-        if r.statusCode == 8 || (r.msg ?? "").contains("未登录") { return .notLoggedIn }
+        if r.statusCode == 8 { return await Self.explain(.notLoggedIn, "评论点赞") }
         return .failed(r.msg?.isEmpty == false ? r.msg! : "HTTP \(r.status) / code \(r.statusCode ?? -1)")
     }
 

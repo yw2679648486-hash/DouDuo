@@ -376,7 +376,7 @@ struct Person { var loves: Set<String>; var hates: Set<String>
             // 每种图文来的机会一样多
             if i % 2 == 0 { let k = ks[Int.random(in: 0..<ks.count, using: &dice)]; pool.append(pic("g\(i)", k.1, k.2)) }
             pool = q.arrange(pool, after: list, count: 1, now: now, level: .normal, mix: mix, seen: { _ in false }, allow: all)
-            let a = pool.removeFirst(); list.append(a); q.placed([a])
+            let a = pool.removeFirst(); list.append(a); q.placed([a], how: .pick, wideOnly: false)
             now += 20
             if a.isPicture {
                 let f = feel(ks.first { $0.1 == a.categories! }!.0), full = f > 0 ? true : f < 0 ? false : Bool.random(using: &dice)
@@ -414,7 +414,7 @@ struct Person { var loves: Set<String>; var hates: Set<String>
     check(pr.filter { $0.i != nil }.count == n1.values.reduce(0, +) && albumRow.i![1] == 6 && albumRow.d == 0 && albumRow.c.count >= 2, "统计里记下是哪种图文、翻了几张")
     check(DYFeedSummary.pictures(pr).first.map { ["动漫图", "梗图"].contains($0.name) && $0.rows.count >= 5 } == true, "统计页按种类列图文")
     let px = await otaku.feed.exportStats(), pj = try! JSONSerialization.jsonObject(with: Data(contentsOf: px!)) as! [String: Any]
-    check((pj["taste"] as! [String: Any])["p:动漫图"] != nil && (pj["settings"] as! [String: String])["pictures"] != nil && (pj["tuning"] as! Int) == 4, "导出里有各种图文的喜好")
+    check((pj["taste"] as! [String: Any])["p:动漫图"] != nil && (pj["settings"] as! [String: String])["pictures"] != nil && (pj["tuning"] as! Int) == 5, "导出里有各种图文的喜好")
     _ = off2
 
     // —— 图文：不够时去搜 ——
@@ -473,7 +473,7 @@ struct Person { var loves: Set<String>; var hates: Set<String>
         await DYShortMix.shared.refill(rb, now: t0.addingTimeInterval(when), level: .normal, seen: { _ in false })
         stock = rp.arrange(stock + (0..<3).map { make("base\(i)-\($0)", ["类\(($0 + i) % 9)", "小类\(($0 + i) % 9)"], 30) }, after: shownItems, count: 1, now: t0.addingTimeInterval(when), level: .normal, seen: { _ in false }, allow: all)
         let got = [stock.removeFirst()]
-        rp.placed(got); shownItems += got
+        rp.placed(got, how: .pick, wideOnly: false); shownItems += got
     }
     let bySeed = Dictionary(grouping: shownItems.filter { $0.id.contains("r") }) { $0.id.split(separator: "r").first! }
     check(bySeed.values.allSatisfy { $0.count <= 2 } && bySeed.count >= 3, "照着同一条找来的最多放 2 条（\(bySeed.mapValues(\.count))）")
@@ -652,7 +652,7 @@ has("guard feed.plan == nil else { Task { await planAhead() }; return }" in fc, 
 has("DYLocalFeed.shared.save()" in lc, "退到后台时存盘")
 has("(Array.isArray(a.video_tag) ? a.video_tag : []).filter(Boolean)" in f, "取抖音的分类")
 has('Picker("推荐来源", selection: $feedSource)' in s and "DYTasteScreen()" in s, "设置里能切换、能看喜好")
-has("}, feed: true)" in h and w.count("feed: true") == 0, "只有推荐页的进统计")
+has("bridge.leftVideo(last, feed: true)" in h and w.count("feed: true") == 0, "只有推荐页的进统计")
 has(h.count("DYWatchSignals.shared.autoNext(") == 3 and x.count("DYWatchSignals.shared.autoNext(id)\n") == 2, "播完自动切、小窗连播切走的都打了记号")
 has("DYFeedStatsScreen()" in s, "设置里能看统计")
 ask = read("DYFeedAskPage.swift")

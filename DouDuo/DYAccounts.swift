@@ -268,6 +268,8 @@ final class DYAccountStore: ObservableObject {
 
     /// 删掉抖音相关 cookie（登录态）。localStorage 等网站数据也一起清，免得上一个账号的页面状态串过来
     static func clearDouyinSession() async {
+        // 退出、切号从这里就算换了一代：之前发出去的资料请求回来也不算数
+        DYLoginCheck.shared.reset()
         // App 自己清的（退出 / 切换）：登录守护不弹「登录已失效」；cookie 变化通知是异步到的，多留 2 秒
         DYSessionWatch.shared.suppressed += 1
         defer { Task { @MainActor in try? await Task.sleep(for: .seconds(2)); DYSessionWatch.shared.suppressed -= 1 } }
@@ -293,6 +295,7 @@ final class DYAccountStore: ObservableObject {
     /// 信息页的账号核对有 5 分钟缓存，以前登录后还拿着「未登录时打开的聊天网页」，信息一直加载不出来。
     /// prepare() 发现账号变了会丢掉旧聊天网页，后台下一轮按新账号重开 /chat。
     static func sessionDidChange() {
+        DYLoginCheck.shared.reset()
         DYMessageCache.shared.invalidateScope()
         Task { @MainActor in
             await DYMessageCache.shared.prepare()

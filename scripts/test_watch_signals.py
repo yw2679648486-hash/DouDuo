@@ -85,7 +85,7 @@ has('refreshIndex <= 1 || refresh ? "0" : "2"' in fetch and "private var refresh
 has("play/progress" not in f + w, "不多发写请求：看到哪里不单独上报")
 has("DYWatchSignals.shared.tick(id, time)" in x[x.index("enum DDNowPlaying"):][:900], "播放位置接上")
 has(re.search(r"func noteSavedPlayback\(completed: Bool\) \{\n\s+if completed \{ DYWatchSignals.shared.finish\(id\) \}\n\s+guard", sv) and sv.count("noteSavedPlayback(completed: true)") == 3, "三种播完都算看完")
-has("if liked { DYWatchSignals.shared.like(id, author: item?.author.uid) }" in x, "点赞接上")
+has("if liked { DYWatchSignals.shared.like(id, author: item?.isTrial == true ? nil : item?.author.uid) }" in x, "点赞接上；手机端匿名实验的不带作者，不会发给抖音")
 rep = h[h.index("func reportWatch(old"):][:1200]
 has(rep.index("bridge.leftVideo(") < rep.index("item.live == nil else { return }"), "划到直播间时，上一条照样结算")
 has(w.count("bridge.leftVideo(previous)") == 1 and "bridge?.leftVideo(current)" in w, "关注页、列表播放器同一口径")
