@@ -4580,7 +4580,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                 .font(.system(size: 19, weight: .semibold))
                 .frame(width: DYFloatingBar.headerHeight, height: DYFloatingBar.headerHeight)
                 .contentShape(Circle())
-                .modifier(DYBarGlass(shape: .circle))
+                .modifier(DYBarGlass(shape: .circle) { _, _ in openSearch() })
         }
         .buttonStyle(.plain)
         .accessibilityLabel("搜索")
@@ -4627,7 +4627,9 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             }
             .padding(4)
             .frame(height: DYFloatingBar.headerHeight)
-            .modifier(DYBarGlass(shape: .capsule))
+            .modifier(DYBarGlass(shape: .capsule, slots: DYClassicChannelDrag.order.count) { slot, _ in
+                tapChannel(DYClassicChannelDrag.order[slot])
+            })
             .animation(DYMotion.select, value: highlightedChannel)
             .layoutPriority(1)
             Spacer(minLength: 0)

@@ -202,10 +202,15 @@ struct DYHiddenWhilePlaying: ViewModifier {
     }
 }
 
-/// 悬浮上下栏的玻璃底，按「上下栏不透明度」整块变淡。100% 时就是系统玻璃原样。
-/// 玻璃要直接加在内容上，最后才调淡：垫在内容后面的话按钮接不住点击，会点到后面的视频（165–177 低于 100% 时就是这样）。
+/// 悬浮上下栏的玻璃底，按「上下栏不透明度」整块变淡。100% 时就是系统玻璃原样，点击由里面的按钮接。
+/// 调淡以后按钮不一定接得住点击，会点到后面的视频（165–177 低于 100% 时就是这样），
+/// 所以上面再盖一层透明的点击层，按位置算点的是第几格。
 struct DYBarGlass<S: Shape>: ViewModifier {
     let shape: S
+    /// 横着平均分成几格
+    var slots = 1
+    /// (第几格, 这一格在屏幕上的位置)
+    let onTap: (Int, CGRect) -> Void
     @AppStorage(DYFloatingBar.opacityKey) private var stored = 1.0
     private var opacity: Double { min(1, max(DYFloatingBar.opacityRange.lowerBound, stored)) }
 
@@ -213,6 +218,43 @@ struct DYBarGlass<S: Shape>: ViewModifier {
         content
             .glassEffect(.regular.interactive(), in: shape)
             .opacity(opacity)
+            .overlay {
+                if opacity < 0.995 { DYBarTapLayer(slots: slots, onTap: onTap).accessibilityHidden(true) }
+            }
+    }
+}
+
+/// 透明的点击层：自己是一个真正的 UIView，盖在视频手势上面，点击一定先到它这里
+private struct DYBarTapLayer: UIViewRepresentable {
+    let slots: Int
+    let onTap: (Int, CGRect) -> Void
+    func makeUIView(context: Context) -> DYBarTapView {
+        let v = DYBarTapView()
+        updateUIView(v, context: context)
+        return v
+    }
+    func updateUIView(_ v: DYBarTapView, context: Context) {
+        v.slots = slots
+        v.onTap = onTap
+    }
+}
+
+private final class DYBarTapView: UIView {
+    var slots = 1
+    var onTap: (Int, CGRect) -> Void = { _, _ in }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityElementsHidden = true
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        let width = bounds.width / CGFloat(max(1, slots))
+        guard width > 0 else { return }
+        let slot = min(slots - 1, max(0, Int(g.location(in: self).x / width)))
+        onTap(slot, convert(CGRect(x: CGFloat(slot) * width, y: 0, width: width, height: bounds.height), to: nil))
     }
 }
 
@@ -250,7 +292,7 @@ struct DYClassicBottomBar: View {
             if immersive {
                 immersiveButton
                     .frame(width: DYFloatingBar.height, height: DYFloatingBar.height)
-                    .modifier(DYBarGlass(shape: .circle))
+                    .modifier(DYBarGlass(shape: .circle) { _, _ in onImmersive() })
                     .modifier(DYHiddenWhilePlaying(enabled: true))
             } else {
                 HStack(spacing: 0) {
@@ -269,7 +311,7 @@ struct DYClassicBottomBar: View {
                 .padding(4)
                 .frame(maxWidth: DYFloatingBar.maxWidth)
                 .frame(height: DYFloatingBar.height)
-                .modifier(DYBarGlass(shape: .capsule))
+                .modifier(DYBarGlass(shape: .capsule, slots: 5, onTap: tapSlot))
             }
         }
         // 盖在视频上时玻璃保持暗色，其他页跟 App 外观走
@@ -296,6 +338,17 @@ struct DYClassicBottomBar: View {
         case .home: 0
         case .messages: 3
         case .mine: 4
+        }
+    }
+
+    /// 栏调淡时由点击层报上来：点的是第几格
+    private func tapSlot(_ slot: Int, _ frame: CGRect) {
+        switch slot {
+        case 0: select(.home)
+        case 1: DYMoreBubble.toggle(anchor: frame, items: moreItems)
+        case 2: onImmersive()
+        case 3: select(.messages)
+        default: select(.mine)
         }
     }
 

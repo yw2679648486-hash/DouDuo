@@ -73,7 +73,7 @@ class LiteUI(unittest.TestCase):
         bar = DOCK[DOCK.index("struct DYClassicBottomBar: View"):DOCK.index("struct DYActiveVideoActionsKey")]
         order = [bar.index(k) for k in ('item("首页"', 'label("更多"', "immersiveButton\n                    item(", 'item("消息"', 'item("我"')]
         self.assertEqual(order, sorted(order), "首页 更多 隐藏界面 消息 我")
-        self.assertIn(".modifier(DYBarGlass(shape: .capsule))", bar)
+        self.assertIn(".modifier(DYBarGlass(shape: .capsule, slots: 5, onTap: tapSlot))", bar)
         self.assertEqual(CLASSIC_SCREEN.count("DYBarGlass(shape:"), 2, "上栏和搜索键跟着一起变")
         self.assertIn("$barOpacity, in: DYFloatingBar.opacityRange", SETTINGS)
         self.assertNotIn(".fill(.bar)", bar)
@@ -222,9 +222,15 @@ print("ok")
         dock = read("DYNavigationDock.swift")
         glass = dock[dock.index("struct DYBarGlass<"):]
         glass = glass[:glass.index("\n}\n")]
-        self.assertIn(".glassEffect(.regular.interactive(), in: shape)\n            .opacity(opacity)", glass)
+        self.assertIn(".glassEffect(.regular.interactive(), in: shape)\n            .opacity(opacity)\n            .overlay {", glass)
+        self.assertIn("if opacity < 0.995 { DYBarTapLayer(", glass, "点击层要在调淡的外面")
         self.assertNotIn(".background", glass, "玻璃垫在后面时，调淡后的上下栏点不到")
-        self.assertNotIn("if opacity", glass, "调淡前后用同一种玻璃")
+        # 点击层的格子顺序要和底栏按钮的顺序一样：首页 更多 隐藏界面 消息 我
+        tap = dock[dock.index("private func tapSlot("):][:420]
+        order = [tap.index(k) for k in ("case 0: select(.home)", "case 1: DYMoreBubble.toggle(", "case 2: onImmersive()", "case 3: select(.messages)", "default: select(.mine)")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("slots: DYClassicChannelDrag.order.count) { slot, _ in\n                tapChannel(DYClassicChannelDrag.order[slot])", CLASSIC_SCREEN)
+        self.assertIn("DYBarGlass(shape: .circle) { _, _ in openSearch() }", CLASSIC_SCREEN)
 
     def test_option_switches_are_obvious(self):
         panel = read("DYVideoOptionsPanel.swift")
