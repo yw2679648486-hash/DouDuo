@@ -294,6 +294,8 @@ struct DYClassicBottomBar: View {
                     .frame(width: DYFloatingBar.height, height: DYFloatingBar.height)
                     .modifier(DYBarGlass(shape: .circle) { _, _ in onImmersive() })
                     .modifier(DYHiddenWhilePlaying(enabled: true))
+                    // 播放时退出键看不见，但这块位置照样能点着退出
+                    .overlay { DYBarTapLayer(slots: 1) { _, _ in onImmersive() }.accessibilityHidden(true) }
             } else {
                 HStack(spacing: 0) {
                     item("首页", .home)

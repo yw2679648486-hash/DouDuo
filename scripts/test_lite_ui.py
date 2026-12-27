@@ -232,6 +232,13 @@ print("ok")
         self.assertIn("slots: DYClassicChannelDrag.order.count) { slot, _ in\n                tapChannel(DYClassicChannelDrag.order[slot])", CLASSIC_SCREEN)
         self.assertIn("DYBarGlass(shape: .circle) { _, _ in openSearch() }", CLASSIC_SCREEN)
 
+    def test_exit_immersive_tappable_while_playing(self):
+        # 播放时退出键是透明的，点击层必须盖在「播放时隐藏」的外面，不然那块位置点了没反应（165–178）
+        dock = read("DYNavigationDock.swift")
+        body = dock[dock.index("if immersive {\n                immersiveButton"):]
+        body = body[:body.index("} else {")]
+        self.assertLess(body.index("DYHiddenWhilePlaying(enabled: true)"), body.index(".overlay { DYBarTapLayer(slots: 1) { _, _ in onImmersive() }"))
+
     def test_option_switches_are_obvious(self):
         panel = read("DYVideoOptionsPanel.swift")
         self.assertEqual(panel.count("Self.fill(on:"), 2)
