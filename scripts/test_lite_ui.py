@@ -74,7 +74,6 @@ class LiteUI(unittest.TestCase):
         order = [bar.index(k) for k in ('item("首页"', 'label("更多"', "immersiveButton\n                    item(", 'item("消息"', 'item("我"')]
         self.assertEqual(order, sorted(order), "首页 更多 隐藏界面 消息 我")
         self.assertIn(".modifier(DYBarGlass(shape: .capsule))", bar)
-        self.assertIn("content.glassEffect(.regular.interactive(), in: shape)", DOCK)
         self.assertEqual(CLASSIC_SCREEN.count("DYBarGlass(shape:"), 2, "上栏和搜索键跟着一起变")
         self.assertIn("$barOpacity, in: DYFloatingBar.opacityRange", SETTINGS)
         self.assertNotIn(".fill(.bar)", bar)
@@ -218,6 +217,14 @@ precondition(K.lift(areaBottom: 500, keyboardTop: 529, rest: 80) == 8)
 print("ok")
 """)
         self.assertEqual(FEED.count(".modifier(DYKeyboardDock(rest:"), 2)
+
+    def test_faded_bars_stay_tappable(self):
+        dock = read("DYNavigationDock.swift")
+        glass = dock[dock.index("struct DYBarGlass<"):]
+        glass = glass[:glass.index("\n}\n")]
+        self.assertIn(".glassEffect(.regular.interactive(), in: shape)\n            .opacity(opacity)", glass)
+        self.assertNotIn(".background", glass, "玻璃垫在后面时，调淡后的上下栏点不到")
+        self.assertNotIn("if opacity", glass, "调淡前后用同一种玻璃")
 
     def test_option_switches_are_obvious(self):
         panel = read("DYVideoOptionsPanel.swift")

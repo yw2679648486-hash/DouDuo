@@ -203,19 +203,16 @@ struct DYHiddenWhilePlaying: ViewModifier {
 }
 
 /// 悬浮上下栏的玻璃底，按「上下栏不透明度」整块变淡。100% 时就是系统玻璃原样。
+/// 玻璃要直接加在内容上，最后才调淡：垫在内容后面的话按钮接不住点击，会点到后面的视频（165–177 低于 100% 时就是这样）。
 struct DYBarGlass<S: Shape>: ViewModifier {
     let shape: S
     @AppStorage(DYFloatingBar.opacityKey) private var stored = 1.0
     private var opacity: Double { min(1, max(DYFloatingBar.opacityRange.lowerBound, stored)) }
 
     func body(content: Content) -> some View {
-        if opacity > 0.99 {
-            content.glassEffect(.regular.interactive(), in: shape)
-        } else {
-            content
-                .opacity(opacity)
-                .background { shape.fill(.clear).glassEffect(.regular, in: shape).opacity(opacity) }
-        }
+        content
+            .glassEffect(.regular.interactive(), in: shape)
+            .opacity(opacity)
     }
 }
 
