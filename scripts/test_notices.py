@@ -66,7 +66,8 @@ def wiring():
     assert f'static let app = "{APP_ID}"' in src, "通知里的 App 名"
     assert "dl.oneduo.app/oneduo/notices.json" in src, "统一通知地址"
     swift = "\n".join(p.read_text(encoding="utf-8") for p in SRC.parent.parent.rglob("*.swift") if p != SRC)
-    assert ".modifier(ODNoticeHost(" in swift, "根视图挂上通知弹窗"
+    assert ".modifier(ODNoticeHost(" not in swift, "上游的通知不自动弹"
+    assert ".modifier(DDReleaseNotesModifier(" not in swift, "上游的新版本不提示：更新过去会换回原版"
     assert "ODNoticesScreen(" in swift, "设置里有通知入口"
     assert re.search(r"notices\.unread", swift), "设置入口显示未读数"
 

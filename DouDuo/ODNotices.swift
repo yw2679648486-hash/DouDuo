@@ -153,6 +153,7 @@ final class ODNoticeStore: ObservableObject {
 }
 
 /// 挂在根视图上：启动 / 回前台拉通知，有新通知且屏幕上没别的弹窗就弹一张卡片。
+/// 本 fork 不挂：发的是上游几个 App 的通知。设置 →「通知」里手动点开还能看。
 struct ODNoticeHost: ViewModifier {
     var accent: Color = .accentColor
     @ObservedObject private var store = ODNoticeStore.shared

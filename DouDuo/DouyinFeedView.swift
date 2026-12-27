@@ -2673,8 +2673,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
         }
         .modifier(DYDMBannerModifier(messagesVisible: showMessages, openMessages: { messagesStartOnMine = false; showMessages = true }))
-        // 启动查新版本 / 刚升级完显示一次本次更新内容
-        .modifier(DDReleaseNotesModifier())
         .onReceive(DYLikeSyncCenter.shared.$lastChange) { feed.applyExternalLikeChange($0) }
     }
 
@@ -4112,8 +4110,6 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             if !open { Task { await refreshNoticeUnread() } }
         }
         .modifier(DYDMBannerModifier(messagesVisible: showMessages, openMessages: { showMessages = true }))
-        // 启动查新版本 / 刚升级完显示一次本次更新内容
-        .modifier(DDReleaseNotesModifier())
         .onReceive(DYLikeSyncCenter.shared.$lastChange) { feed.applyExternalLikeChange($0) }
     }
 

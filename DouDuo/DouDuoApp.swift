@@ -254,8 +254,6 @@ struct DouDuoApp: App {
             .modifier(DYCapsuleSizeAdjuster())
             .modifier(DYHingeStateRoot())
             .modifier(DYCollectPromptHost(owner: .feed))
-            // 统一通知：新通知打开 App 弹一次
-            .modifier(ODNoticeHost())
             .task(id: scenePhase) {
                 if scenePhase == .active { await DYOfflineDownloads.shared.refreshRetention() }
                 if scenePhase == .background { await DYCacheLimit.trimOnBackground() }

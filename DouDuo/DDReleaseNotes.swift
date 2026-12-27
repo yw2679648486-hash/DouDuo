@@ -161,7 +161,8 @@ struct DDReleaseNotesSheet: View {
     }
 }
 
-/// 挂在首页根视图上：启动查新版本（弹更新内容），或刚升级完显示一次本次更新内容
+/// 挂在首页根视图上：启动查新版本（弹更新内容），或刚升级完显示一次本次更新内容。
+/// 本 fork 不挂：查到的是上游的新版本，照着更新会换回原版。
 struct DDReleaseNotesModifier: ViewModifier {
     @State private var sheet: DDReleaseNotesSheet.Mode?
 
