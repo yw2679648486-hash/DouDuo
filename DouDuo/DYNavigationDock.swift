@@ -102,9 +102,9 @@ struct DYSystemTabBar: ViewModifier {
     var fillsBottomSafeArea = false
     @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 27.1, *), DDChromeMode.isClassic(mode) {
+        if DDChromeMode.isClassic(mode) {
             content.toolbarVisibility(.hidden, for: .tabBar)
-                .toolbarVerticalBehavior(.disabled)
+                .dyDisableVerticalToolbar()
                 .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
                 .safeAreaPadding(.bottom, hidden || owner == nil || owner == .home && DDChromeMode.isConcept(mode) ? 0
                     : fillsBottomSafeArea ? DYFloatingBar.top + 8 : DYFloatingBar.reserve)
@@ -221,7 +221,6 @@ struct DYBarGlass<S: Shape>: ViewModifier {
 
 /// 悬浮在页面上的玻璃底栏：首页 / 更多 / 隐藏界面 / 消息 / 我。
 /// 隐藏界面（沉浸）时整条收起，只剩一颗退出键，播放中跟着淡出。
-@available(iOS 27.1, *)
 struct DYClassicBottomBar: View {
     let tab: DYMainTab
     let unread: Int
@@ -405,9 +404,8 @@ struct DYVideoToolbarActions {
     var boost: DYBoostControl? = nil
 }
 
-@available(iOS 27.1, *)
 struct DYNativeVideoActions: View {
-    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+    @Environment(\.dyVerticalEdge) private var verticalEdge
     @Environment(\.dyStacksLandscapeComments) private var stacksLandscapeComments
     @Environment(\.dyHingeClosed) private var hingeClosed
     let actions: DYVideoToolbarActions?
@@ -492,8 +490,7 @@ struct DYNativeVideoActions: View {
                         }
                     })
                 }
-                .axisBehavior(.verticalPreferred)
-                .visibilityPriority(.high)
+                .dyVerticalItem()
             }
 
             // The stable controls anchor is independent of this group's size.
@@ -521,8 +518,7 @@ struct DYNativeVideoActions: View {
                     .modifier(DYHoldBoostArea(control: actions.boost))
                 }
                 .sharedBackgroundVisibility(.hidden)
-                .axisBehavior(.verticalPreferred)
-                .visibilityPriority(.high)
+                .dyVerticalItem()
             }
         }
         // Retain the last measured slot across navigation and sheets.
@@ -639,7 +635,6 @@ struct DYAuthorFollowMark: View {
     }
 }
 
-@available(iOS 27.1, *)
 struct DYClassicBottomBarHost: View {
     let tab: DYMainTab
     let unread: Int

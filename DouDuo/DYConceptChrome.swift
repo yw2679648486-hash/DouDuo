@@ -146,7 +146,6 @@ struct DYConceptNavSlotsScreen: View {
     }
 }
 
-@available(iOS 27.1, *)
 struct DYConceptNavCapsule: View {
     /// 当前频道；不在首页时为 nil（推荐、直播都不高亮）
     let channel: DYTab?

@@ -880,18 +880,16 @@ struct DYMessagesScreen: View {
                         // iOS 27.1+ 简洁/极简：返回 / 分类 / 更多 / 我的 全在自绘右侧栏（messageRail），样式和位置跟视频页右侧栏一致。
                         // 经典模式：系统竖栏本身有 我的/消息/首页 Tab，再画一根栏会叠在同一列 →
                         // 返回、分类、更多改成系统竖栏里的项，由系统跟 Tab 一起排（同视频页经典模式），「我的」用系统 Tab 那个。
-                        if #available(iOS 27.1, *), isClassicChrome {
+                        if isClassicChrome {
                             if navigation.hasDetail {
                                 ToolbarItem(placement: .primaryAction) { detailBackButton }
-                                    .axisBehavior(.verticalPreferred)
-                                    .visibilityPriority(.high)
+                                    .dyVerticalItem()
                             }
                             ToolbarItem(placement: .bottomBar) { DYVerticalBarOnly { classicCategoryCapsule } }
                                 .sharedBackgroundVisibility(.hidden)
-                                .axisBehavior(.verticalPreferred)
-                                .visibilityPriority(.high)
+                                .dyVerticalItem()
                         }
-                        if #unavailable(iOS 27.1) {
+                        if #unavailable(iOS 27.1), !isClassicChrome {
                             if !navigation.hasDetail && (!DDChromeMode.isClassic(chromeModeRaw) || onClose != nil) {
                                 ToolbarItem(placement: .cancellationAction) { rootBackButton }
                             }
@@ -900,7 +898,7 @@ struct DYMessagesScreen: View {
                             }
                         }
                         if navigation.isChat {
-                            if #unavailable(iOS 27.1) {
+                            if #unavailable(iOS 27.1), !isClassicChrome {
                                 ToolbarItem(placement: .primaryAction) { chatOptionsButton }
                             }
                         }
@@ -1136,13 +1134,12 @@ struct DYMessagesScreen: View {
     /// divider authoritative; ArrangementView treats layout ratios as preferences.
     @ContentBuilder
     private var messageContent: some View {
-        if #available(iOS 27.1, *) {
+        if isClassicChrome {
+            messagePanes
+        } else if #available(iOS 27.1, *) {
             // 右侧栏跟视频页一样用 DYAdaptiveActionRail：读系统竖栏那一列的宽度，伸进去居中对齐，
             // 内容区只让出栏本身占的宽度（不再被安全区 + 栏宽挤两次）。
             // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge =.leading）
-            if isClassicChrome {
-                messagePanes
-            } else {
             DYAdaptiveActionRail { systemEdge in
                 GeometryReader { safe in
                     // 全屏时一律放右边。分屏且系统竖栏在左（抖多在左半屏）时跟视频页一样进左边那一列
@@ -1189,13 +1186,11 @@ struct DYMessagesScreen: View {
                     }
                 }
             }
-            }
         } else {
             legacyMessageContent
         }
     }
 
-    @available(iOS 27.1, *)
     private var messagePanes: some View {
         Group {
             GeometryReader { geo in
@@ -1263,7 +1258,7 @@ struct DYMessagesScreen: View {
                 .onChange(of: geo.size, initial: true) { _, size in
                     messageSize = size
                 }
-                .onHingeChange { _, context in isHalfFolded = context.hinge?.status == .partiallyOpen }
+                .dyOnHalfFold { isHalfFolded = $0 }
             }
             .modifier(DYEdgeSwipeBack(action: backFromMessage))
         }
@@ -2419,7 +2414,7 @@ struct DYMessagesScreen: View {
             List {
                 Group {
                     friendStrip
-                    if #unavailable(iOS 27.1) { categoryStrip } else if isClassicChrome { DYHorizontalBarOnly { categoryStrip } }
+                    if isClassicChrome { DYHorizontalBarOnly { categoryStrip } } else if #unavailable(iOS 27.1) { categoryStrip }
                     conversationRows
                     if let error, recent.isEmpty {
                         VStack(spacing: 10) {
@@ -3968,8 +3963,7 @@ struct DYEdgeSwipeBack: ViewModifier {
 struct DYForwardScreen: View {
     @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     private var usesClassicLayout: Bool {
-        if #available(iOS 27.1, *) { return DDChromeMode.isClassic(mode) }
-        return false
+        DDChromeMode.isClassic(mode)
     }
     let item: DYAweme
     var fromOfflineLibrary = false
@@ -5879,21 +5873,22 @@ private extension UIView {
     }
 }
 
-@available(iOS 27.1, *)
 private struct DYVerticalBarOnly<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var edge
     @ViewBuilder var content: () -> Content
-    var body: some View {
-        if edge != nil { content() }
-    }
+    var body: some View { DYBarAxisGate(vertical: true, content: content).dyReadsVerticalEdge() }
 }
 
-@available(iOS 27.1, *)
 private struct DYHorizontalBarOnly<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder var content: () -> Content
+    var body: some View { DYBarAxisGate(vertical: false, content: content).dyReadsVerticalEdge() }
+}
+
+private struct DYBarAxisGate<Content: View>: View {
+    @Environment(\.dyVerticalEdge) private var edge
+    let vertical: Bool
     @ViewBuilder var content: () -> Content
     var body: some View {
-        if edge == nil { content() }
+        if (edge != nil) == vertical { content() }
     }
 }
 

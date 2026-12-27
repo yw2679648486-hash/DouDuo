@@ -3838,6 +3838,10 @@ extension ToolbarContent {
         if #available(iOS 27.1, *) { self.axisBehavior(.verticalPreferred) }
         else { self }
     }
+    @ToolbarContentBuilder func dyVerticalItem() -> some ToolbarContent {
+        if #available(iOS 27.1, *) { self.axisBehavior(.verticalPreferred).visibilityPriority(.high) }
+        else { self }
+    }
 }
 
 #if DEBUG

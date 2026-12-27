@@ -15,7 +15,7 @@ check("guard d.object(forKey: DYLetterboxFill.key) == nil else { return }" in nd
 check("DDChromeMode" not in nd, "默认值里不再改界面模式")
 check("wasOff ? DYLetterboxStyle.black : DYLetterboxFill.defaultStyle" in nd, "以前关掉的保留纯黑，其余用默认背景")
 mode = feed[feed.index("enum DDChromeMode:"):feed.index("enum DDNewDefaults {")]
-check("if #available(iOS 27.1, *) { return .duoClassic }" in mode, "能用经典就用经典")
+check("static let current = Self.duoClassic" in mode, "所有系统都用经典")
 check("defaults.set(current.rawValue, forKey: key)" in mode, "每次启动都写回经典，存着的旧模式失效")
 check("defaults.removeObject(forKey: DYConceptMetrics.capsuleLeftKey)" in mode, "清掉已删除的胶囊靠左")
 check("availableCases" not in feed, "没有可选模式列表")

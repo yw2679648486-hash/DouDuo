@@ -100,6 +100,17 @@ class LiteUI(unittest.TestCase):
         self.assertNotIn("person.2.circle", mine)
         self.assertIn("onAccounts: { showAccounts = true }", EXTRAS)
 
+    def test_classic_runs_on_every_supported_system(self):
+        """iOS 27.0.1 曾退回旧布局：设置要退回视频页才弹出来，不透明度和屏蔽按钮也不管用"""
+        self.assertIn("static let current = Self.duoClassic", FEED)
+        for name, text in (("DYClassicFeedScreen", FEED), ("DYClassicVideoPage", FEED),
+                           ("DYClassicBottomBar", read("DYNavigationDock.swift")), ("DYClassicBottomBarHost", read("DYNavigationDock.swift")),
+                           ("DYNativeVideoActions", read("DYNavigationDock.swift")), ("DYVideoOptionsPanel", read("DYVideoOptionsPanel.swift"))):
+            at = text.index(f"struct {name}:")
+            self.assertNotIn("@available", text[max(0, at - 40):at], name)
+        for f in sorted((ROOT / "DouDuo").glob("*.swift")):
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"#available\(iOS 27\.1, \*\), (DDChromeMode\.isClassic|usesClassicLayout|isClassicChrome|classic\b)", f.name)
+
     def test_pause_memory_is_optional(self):
         self.assertIn("UserDefaults.standard.bool(forKey: key)", PLAYER[PLAYER.index("enum DYPauseMemory"):][:300], "默认关")
         self.assertIn("let forgetsPause = active && userPaused && !DYPauseMemory.on", PLAYER)

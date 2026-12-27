@@ -3609,7 +3609,7 @@ struct DDClassicTopInset: ViewModifier {
 }
 
 /// 界面模式。抖音网页版只用「经典」（duoClassic），设置里不再给选项，启动时强制写回（见 enforceClassic）。
-/// 其余几种的代码只作低系统回退：经典要 iOS 27.1，更低的系统仍走 classic 那一套。
+/// 经典支持 App 能装的所有系统（iOS 26 起）；竖栏、折叠这些 iOS 27.1 才有的接口在低系统上跳过。其余几种的代码已不会用到。
 /// - classic 默认：顶部「关注/推荐/直播」文字页签 + 原有右侧按钮栏
 /// - rail 简洁：页签收进右侧功能栏的圆形模块入口，搜索进该入口的菜单
 /// - minimal 极简：同简洁，并且隐藏作者和标题
@@ -3635,11 +3635,8 @@ enum DDChromeMode: String, CaseIterable, Identifiable {
     /// TikTok 概念版：点赞 / 评论 / 收藏 / 转发横排在作者文案下面，右侧不再有按钮列（反馈里要的 TikTok 布局）
     var bottomActions: Bool { self == .conceptTikTok }
     var hidesInfo: Bool { self == .minimal }
-    /// 唯一在用的界面：经典。系统低于 27.1 没有经典所需的接口，回退到 classic。
-    static var current: Self {
-        if #available(iOS 27.1, *) { return .duoClassic }
-        return .classic
-    }
+    /// 唯一在用的界面：经典。以前系统低于 27.1 会退回 classic，设置、不透明度、屏蔽按钮在那边都不管用
+    static let current = Self.duoClassic
     /// 启动时把存着的界面模式写成经典，并清掉已删除的「胶囊靠左」。
     static func enforceClassic(_ defaults: UserDefaults = .standard) {
         defaults.set(current.rawValue, forKey: key)
@@ -3796,13 +3793,14 @@ struct DYVideoPage: View {
 
     var body: some View {
         Group {
-            if #available(iOS 27.1, *), DDChromeMode.isClassic(chromeModeRaw) {
+            if DDChromeMode.isClassic(chromeModeRaw) {
                 DYClassicVideoPage(item: item, isCurrent: isCurrent && !searchCoversVideo && !filterPresented, insets: insets, resume: resume,
                     liked: liked, collected: collected, onLike: onLike, onCollect: onCollect,
                     onDoubleTap: onDoubleTap, onComments: onComments, onAuthor: onAuthor,
                     onSavePosition: onSavePosition, preloader: preloader, bridge: bridge, onToast: onToast,
                     onDislike: onDislike, onEnded: onEnded, onShowFollowing: onShowFollowing, onNavigateLeft: onNavigateLeft,
                     onChannelDrag: onChannelDrag, onChannelDragEnd: onChannelDragEnd)
+                    .dyReadsVerticalEdge()
             } else {
                 DYUpstreamVideoPage(item: item, isCurrent: isCurrent && !searchCoversVideo && !filterPresented, insets: insets, resume: resume,
                     liked: liked, collected: collected, onLike: onLike, onCollect: onCollect,
@@ -3835,7 +3833,7 @@ struct DouyinFeedScreen: View {
     @StateObject private var shared = DYFeedShared()
     var body: some View {
         Group {
-            if #available(iOS 27.1, *), DDChromeMode.isClassic(chromeModeRaw) {
+            if DDChromeMode.isClassic(chromeModeRaw) {
                 DYClassicFeedScreen(bridge: shared.bridge, feed: shared.feed)
             } else {
                 DYUpstreamFeedScreen(bridge: shared.bridge, feed: shared.feed)
@@ -3869,7 +3867,6 @@ extension EnvironmentValues {
     @Entry var dyStandaloneBackIdentifier = "douyin.list.back"
 }
 
-@available(iOS 27.1, *)
 struct DYClassicFeedScreen: DYRecommendFeedHost {
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     /// 概念模式：经典交互 + 右下角竖胶囊导航、无底板按钮列（见 DYConceptChrome.swift）
@@ -4159,7 +4156,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                         .toolbarVisibility(liveRoomOpen || !DYDuoMetrics.isDuoHardware ? .hidden : .visible, for: .navigationBar)
                         .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .bottomBar)
                         .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
-                        .toolbarMinimizationBehavior(.never, for: .navigationBar)
+                        .dyKeepsNavigationBar()
                         .scrollEdgeEffectHidden(true, for: .all)
                         // Hide the underlying native selector for compact
                         // sheets too, so dismissing comments does not restore
@@ -5412,14 +5409,13 @@ struct DYUpstreamVideoPage: View {
 
 }
 
-@available(iOS 27.1, *)
 struct DYClassicVideoPage: View {
     @Environment(\.dyOfflineVideoPlayback) private var offlinePlayback
     @Environment(\.dyOpenSettings) private var openSettings
     private var usesOfflineFile: Bool { offlinePlayback?.inLibrary == true }
     @Environment(\.duoCleanScreen) private var cleanScreen
     @Environment(\.duoSystemBars) private var systemBars
-    @Environment(\.toolbarVerticalEdge) private var verticalBarEdge
+    @Environment(\.dyVerticalEdge) private var verticalBarEdge
     @Environment(\.dyClassicBottomBar) private var bottomBar
     @Environment(\.duoInlineVideoNavigation) private var inlineNavigation
     @Environment(\.dyConceptChrome) private var conceptChrome
@@ -6079,8 +6075,7 @@ struct DYCommentPanel: View {
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     /// 评论面板四种界面统一用经典样式。
     private var usesClassicComments: Bool {
-        if #available(iOS 27.1, *) { return true }
-        return false
+        true
     }
     let bridge: DouyinBridge
     let aweme: DYAweme

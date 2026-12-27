@@ -874,8 +874,7 @@ struct DYCommentPlayerLayout<Video: View>: View {
     @ViewBuilder var video: (EdgeInsets) -> Video
 
     private var usesClassicLayout: Bool {
-        if #available(iOS 27.1, *) { return DDChromeMode.isClassic(chromeModeRaw) }
-        return false
+        DDChromeMode.isClassic(chromeModeRaw)
     }
 
     private var commentItem: DYAweme? { allowsComments ? aweme ?? captionItem : nil }
@@ -962,10 +961,11 @@ struct DYCommentPlayerLayout<Video: View>: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .background(Color.ddBackground.ignoresSafeArea())
             .overlayPreferenceValue(DYActiveVideoActionsKey.self) { actions in
-                if #available(iOS 27.1, *), usesClassicLayout {
+                if usesClassicLayout {
                     DYNativeVideoActions(actions: showsComments || layout.showsPane ? nil : actions,
                                          isClean: cleanScreen, onToggleClean: { DYImmersiveState.shared.listOn.toggle() },
                                          onBack: onBack, backIdentifier: backIdentifier)
+                        .dyReadsVerticalEdge()
                         .id(horizontalCommentStatus || hidesCommentStatus)
                         .frame(width: layout.videoSize.width)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1005,19 +1005,47 @@ extension View {
         if #available(iOS 27.1, *) { self.toolbarVerticalBehavior(.disabled) }
         else { self }
     }
+    @ViewBuilder func dyPrefersToolbarItems() -> some View {
+        if #available(iOS 27.1, *) { self.toolbarVerticalCompressionBehavior(.prefersToolbarItems) }
+        else { self }
+    }
+    @ViewBuilder func dyKeepsNavigationBar() -> some View {
+        if #available(iOS 27.1, *) { self.toolbarMinimizationBehavior(.never, for: .navigationBar) }
+        else { self }
+    }
+    @ViewBuilder func dyOnHalfFold(_ apply: @escaping (Bool) -> Void) -> some View {
+        if #available(iOS 27.1, *) { self.onHingeChange { _, context in apply(context.hinge?.status == .partiallyOpen) } }
+        else { self }
+    }
+    /// 把系统竖栏在哪一侧读进 dyVerticalEdge，给里面的视图用
+    @ViewBuilder func dyReadsVerticalEdge() -> some View {
+        if #available(iOS 27.1, *) { modifier(DYVerticalEdgeSource()) }
+        else { self }
+    }
     @ViewBuilder func dyPanelGlass<S: Shape>(in shape: S, on: Bool = true) -> some View {
         if #available(iOS 26.0, *) { self.glassEffect(on ? .regular : .identity, in: shape) }
         else { self.background(on ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: shape) }
     }
 }
 
+extension EnvironmentValues {
+    /// 系统竖栏在哪一侧（toolbarVerticalEdge）。只有 iOS 27.1 起的 iPhone Duo 才有，其余都是 nil
+    @Entry var dyVerticalEdge: HorizontalEdge? = nil
+}
+
+@available(iOS 27.1, *)
+private struct DYVerticalEdgeSource: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    func body(content: Content) -> some View { content.environment(\.dyVerticalEdge, edge) }
+}
+
 private struct DYStandaloneBarPolicy: ViewModifier {
     let classic: Bool
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 27.1, *), classic {
+        if classic {
             content.toolbarVisibility(.hidden, for: .tabBar)
                 .toolbarVisibility(.visible, for: .navigationBar)
-                .toolbarVerticalCompressionBehavior(.prefersToolbarItems)
+                .dyPrefersToolbarItems()
                 .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
         } else {
